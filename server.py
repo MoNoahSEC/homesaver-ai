@@ -1120,6 +1120,7 @@ def pick_primary_qwen_3b():
 
 
 _LAST_CLOUD_LLM_STATUS = {"ok": False, "provider": "", "model": "", "error": ""}
+_GEMINI_WORKING_ROUTE = None  # Cached tuple: (route_kind, model_name) for <1s repeat calls
 
 
 def _clean_env_key(name: str) -> str:
@@ -1134,62 +1135,122 @@ def has_cloud_llm() -> bool:
     )
 
 
-def cloud_llm_chat(messages: list, timeout: float = 16.0):
-    """Optional cloud LLM fallback for Railway/cloud deploys (Gemini, Groq, or OpenAI)."""
+def cloud_llm_chat(messages: list, timeout: float = 8.0):
+    """Fast cloud LLM router for Railway/cloud deploys (Gemini AQ./AIza, Groq, or OpenAI)."""
+    global _GEMINI_WORKING_ROUTE
     gemini_key = _clean_env_key("GEMINI_API_KEY")
     if gemini_key:
         sys_txt = ""
         contents = []
+        oai_messages = []
         for m in messages:
             role = m.get("role")
             txt = str(m.get("content") or "").strip()
             if not txt:
                 continue
+            oai_messages.append({"role": role if role in ("system", "user", "assistant") else "user", "content": txt})
             if role == "system":
                 sys_txt = (sys_txt + "\n" + txt).strip()
             else:
                 contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": txt}]})
-        payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420}}
-        if sys_txt:
-            payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+
         pref_model = _clean_env_key("GEMINI_MODEL") or "gemini-2.5-flash"
         candidate_models = []
-        for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+        for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash"):
             if m_name and m_name not in candidate_models:
                 candidate_models.append(m_name)
-        body_bytes = json.dumps(payload).encode("utf-8")
-        hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
-        hdrs_plain = {"Content-Type": "application/json"}
+
         q_key = urllib.parse.quote(gemini_key, safe="")
-        last_err = ""
-        for m_name in candidate_models:
-            endpoints = [
-                ("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent", hdrs),
-            ]
-            if gemini_key.startswith("AQ."):
-                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent?key={q_key}", hdrs_plain))
-                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent", hdrs))
-            else:
-                endpoints.append(("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent?key={q_key}", hdrs_plain))
-            for host, path_ep, req_hdrs in endpoints:
+        hdrs_plain = {"Content-Type": "application/json"}
+        hdrs_xgoog = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+        hdrs_bearer = {"Content-Type": "application/json", "Authorization": f"Bearer {gemini_key}"}
+
+        def _try_gemini_route(route_kind: str, m_name: str, req_timeout: float):
+            if route_kind == "openai_compat":
+                oai_payload = {
+                    "model": m_name,
+                    "messages": oai_messages,
+                    "temperature": 0.25,
+                    "max_tokens": 220,
+                }
+                conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=req_timeout)
                 try:
-                    conn = http.client.HTTPSConnection(host, timeout=timeout)
-                    conn.request("POST", path_ep, body=body_bytes, headers=req_hdrs)
+                    conn.request(
+                        "POST",
+                        "/v1beta/openai/chat/completions",
+                        body=json.dumps(oai_payload).encode("utf-8"),
+                        headers=hdrs_bearer,
+                    )
                     resp = conn.getresponse()
                     raw = resp.read().decode("utf-8", errors="replace")
+                finally:
                     conn.close()
-                    if 200 <= resp.status < 300:
-                        data = json.loads(raw)
-                        cands = data.get("candidates") or []
-                        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                        text = "".join(str(p.get("text") or "") for p in parts).strip()
-                        if text:
-                            _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": m_name, "error": ""})
-                            return True, {"message": {"content": text}}
-                    last_err = f"HTTP {resp.status} ({host}/{m_name})"
+                if 200 <= resp.status < 300:
+                    data = json.loads(raw)
+                    choices = data.get("choices") or []
+                    text = str(((choices[0].get("message") or {}).get("content") or "")).strip() if choices else ""
+                    if text:
+                        return True, text, ""
+                return False, "", f"HTTP {resp.status} (openai/{m_name})"
+
+            gen_cfg = {"temperature": 0.25, "maxOutputTokens": 240}
+            if "2.5" in m_name:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            payload = {"contents": contents, "generationConfig": gen_cfg}
+            if sys_txt:
+                payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+            body_bytes = json.dumps(payload).encode("utf-8")
+
+            if route_kind == "native_qkey":
+                path_ep = f"/v1beta/models/{m_name}:generateContent?key={q_key}"
+                req_hdrs = hdrs_plain
+            else:
+                path_ep = f"/v1beta/models/{m_name}:generateContent"
+                req_hdrs = hdrs_xgoog
+
+            conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=req_timeout)
+            try:
+                conn.request("POST", path_ep, body=body_bytes, headers=req_hdrs)
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+            finally:
+                conn.close()
+            if 200 <= resp.status < 300:
+                data = json.loads(raw)
+                cands = data.get("candidates") or []
+                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                text = "".join(str(p.get("text") or "") for p in parts).strip()
+                if text:
+                    return True, text, ""
+            return False, "", f"HTTP {resp.status} ({route_kind}/{m_name})"
+
+        # Fast-path: reuse the last known working (route, model) in 1 single shot (<1s)
+        if _GEMINI_WORKING_ROUTE:
+            rk, rm = _GEMINI_WORKING_ROUTE
+            try:
+                ok_g, text_g, err_g = _try_gemini_route(rk, rm, timeout)
+                if ok_g:
+                    _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": rm, "error": ""})
+                    return True, {"message": {"content": text_g}}
+            except Exception:
+                pass
+            _GEMINI_WORKING_ROUTE = None
+
+        # Probe AI Studio routes in priority order (?key= and OpenAI-compat first for AQ. keys!)
+        route_order = ("native_qkey", "openai_compat", "native_hdr")
+        last_err = ""
+        for m_name in candidate_models:
+            for rk in route_order:
+                try:
+                    ok_g, text_g, err_g = _try_gemini_route(rk, m_name, min(timeout, 5.5))
+                    if ok_g:
+                        _GEMINI_WORKING_ROUTE = (rk, m_name)
+                        _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": m_name, "error": ""})
+                        return True, {"message": {"content": text_g}}
+                    last_err = err_g
                     logger.warning("Cloud Gemini %s", last_err)
                 except Exception as exc:
-                    last_err = f"{type(exc).__name__} ({host}/{m_name})"
+                    last_err = f"{type(exc).__name__} ({rk}/{m_name})"
                     logger.warning("Cloud Gemini error: %s", last_err)
         _LAST_CLOUD_LLM_STATUS.update({"ok": False, "provider": "gemini", "model": pref_model, "error": last_err})
 
