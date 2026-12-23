@@ -841,6 +841,67 @@ class HomeSaverHardeningTests(unittest.TestCase):
         self.assertIn("provider", dai)
         self.assertGreaterEqual(dai["vocabCount"], 1000)
 
+    # --- Gemini Live Auto-Discovery (Kills 404/503) & 8 Mini-Apps Intents ---
+    def test_28_gemini_autodiscovery_and_miniapps(self):
+        # 1) /js/miniapps.js is allowlisted and served cleanly (C-01)
+        st_js, raw_js = self._req("GET", "/js/miniapps.js", auth=False)
+        self.assertEqual(st_js, 200)
+        self.assertIn(b"HomeSaverMiniApps", raw_js)
+
+        # 2) All 8 Mini-Apps trigger via Arabic, English & Franco-Arab
+        self.assertIn("UI:APP_SCENES", server.infer_actions_from_text("افتح الأوضاع الذكية"))
+        self.assertIn("UI:APP_SERVO", server.infer_actions_from_text("افتح تحكم الشباك الدقيق"))
+        self.assertIn("UI:APP_TIMER", server.infer_actions_from_text("اعملي تايمر"))
+        self.assertIn("UI:APP_TIMER", server.infer_actions_from_text("open timer"))
+        self.assertIn("UI:APP_CALC", server.infer_actions_from_text("افتح الآلة الحاسبة"))
+        self.assertIn("UI:APP_UNIT", server.infer_actions_from_text("افتح محول الوحدات"))
+        self.assertIn("UI:APP_CHECKLIST", server.infer_actions_from_text("افتح قائمة الأمان"))
+        self.assertIn("UI:APP_NOTES", server.infer_actions_from_text("افتح الملاحظات"))
+        self.assertIn("UI:APP_BREATHE", server.infer_actions_from_text("تمرين تنفس"))
+        self.assertIn("UI:APP_CALC", server.infer_actions_from_text("7asba"))
+
+        # 3) _mark_gemini_model_bad applies 6h cooldown on 404 and 60s cooldown on 503
+        server._GEMINI_DISCOVERED_MODELS["bad_until"].clear()
+        before = time.time()
+        server._mark_gemini_model_bad("gemini-old-404", 404)
+        server._mark_gemini_model_bad("gemini-busy-503", 503)
+        self.assertGreater(server._GEMINI_DISCOVERED_MODELS["bad_until"]["gemini-old-404"], before + 20000)
+        self.assertGreater(server._GEMINI_DISCOVERED_MODELS["bad_until"]["gemini-busy-503"], before + 50)
+        server._GEMINI_DISCOVERED_MODELS["bad_until"].clear()
+
+        # 4) Dynamic discovery mock filters non-chat models & ranks fast flash models first
+        fake_models_resp = json.dumps({
+            "models": [
+                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/imagen-3.0-generate-002", "supportedGenerationMethods": ["predict"]},
+                {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemma-3-27b-it", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+            ]
+        }).encode("utf-8")
+
+        class _FakeResp:
+            status = 200
+            def read(self): return fake_models_resp
+
+        class _FakeConn:
+            def __init__(self, *a, **kw): pass
+            def request(self, *a, **kw): pass
+            def getresponse(self): return _FakeResp()
+            def close(self): pass
+
+        server._GEMINI_DISCOVERED_MODELS["ts"] = 0.0
+        server._GEMINI_DISCOVERED_MODELS["models"] = []
+        with mock.patch.object(server.http.client, "HTTPSConnection", _FakeConn):
+            found = server._discover_gemini_models("TEST_KEY")
+        self.assertIn("gemini-2.5-flash", found)
+        self.assertIn("gemini-2.5-flash-lite", found)
+        self.assertNotIn("text-embedding-004", found)
+        self.assertNotIn("gemini-2.5-flash-preview-tts", found)
+        self.assertEqual(found[0], "gemini-2.5-flash-lite")
+
 
 if __name__ == "__main__":
     unittest.main()

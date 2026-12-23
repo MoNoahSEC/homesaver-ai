@@ -2421,6 +2421,9 @@ function humanizeActionLabel(act, serverLabels, isAr) {
     "UI:OPEN_LOGS": "صفحة السجلات", "UI:OPEN_HUB": "لوحة التحكم", "UI:OPEN_WEATHER": "الطقس الأسبوعي",
     "UI:OPEN_HOME": "الرئيسية", "UI:OPEN_SETTINGS": "الإعدادات", "UI:OPEN_PHONE": "ربط الموبايل",
     "UI:TEST_PHONE_ALERT": "تنبيه تجريبي", "UI:LANG_AR": "الصوت عربي", "UI:LANG_EN": "الصوت إنجليزي",
+    "UI:APP_SCENES": "الأوضاع الذكية", "UI:APP_SERVO": "الشباك الدقيق", "UI:APP_TIMER": "المؤقت الذكي",
+    "UI:APP_CALC": "الآلة الحاسبة", "UI:APP_UNIT": "محول الوحدات", "UI:APP_CHECKLIST": "قائمة الأمان",
+    "UI:APP_NOTES": "الملاحظات", "UI:APP_BREATHE": "تمرين التنفس",
   };
   const enMap = {
     "FAN:ON": "Fan ON", "FAN:OFF": "Fan OFF", "FAN:AUTO": "Fan AUTO", "TEST_FAN": "Test fan",
@@ -2433,6 +2436,9 @@ function humanizeActionLabel(act, serverLabels, isAr) {
     "UI:OPEN_LOGS": "Open Logs", "UI:OPEN_HUB": "Open Hub", "UI:OPEN_WEATHER": "Open Weather",
     "UI:OPEN_HOME": "Open Home", "UI:OPEN_SETTINGS": "Open Settings", "UI:OPEN_PHONE": "Phone Link",
     "UI:TEST_PHONE_ALERT": "Test phone alert", "UI:LANG_AR": "Voice AR", "UI:LANG_EN": "Voice EN",
+    "UI:APP_SCENES": "Smart Scenes", "UI:APP_SERVO": "Window Dial", "UI:APP_TIMER": "Smart Timer",
+    "UI:APP_CALC": "Calculator", "UI:APP_UNIT": "Unit Converter", "UI:APP_CHECKLIST": "Safety List",
+    "UI:APP_NOTES": "Quick Notes", "UI:APP_BREATHE": "Calm Breath",
   };
   return (isAr ? arMap[a] : enMap[a]) || a;
 }
@@ -2613,14 +2619,16 @@ async function checkAiStatus() {
     const data = await res.json();
     state.aiOnline = Boolean(data.online);
     if (data.cloudConfigured && data.cloudReady) {
-      metaText = "Cloud AI • Ultra Fast";
+      const mShort = data.model && data.model !== "auto" ? ` · ${data.model}` : "";
+      metaText = `Cloud AI • Fast${mShort}`;
       dotCls = "dot online";
     } else if (data.cloudConfigured && data.cloudError) {
       metaText = "Smart NLU • Cloud fallback";
       dotCls = "dot warn";
       tip = `Cloud LLM issue: ${data.cloudError}`;
     } else if (data.cloudConfigured) {
-      metaText = "Cloud AI • Ready";
+      const dc = data.discoveredModels ? ` (${data.discoveredModels} models)` : "";
+      metaText = `Cloud AI • Ready${dc}`;
       dotCls = "dot online";
     } else if (data.mode === "local-llm") {
       metaText = `Local AI • ${data.model || "Ready"}`;
@@ -2934,6 +2942,7 @@ async function queryCopilot(text, fromVoice = false) {
     else if (act === "UI:OPEN_HOME") { closeAiWindow(); switchView("view-home"); }
     else if (act === "UI:OPEN_WEATHER") { closeAiWindow(); if (typeof openWeatherModal === "function") openWeatherModal(); }
     else if (act === "UI:OPEN_PHONE") { closeAiWindow(); if ($("phoneLinkModal")) $("phoneLinkModal").classList.add("open"); }
+    else if (act.startsWith("UI:APP_") && window.HomeSaverMiniApps) { closeAiWindow(); window.HomeSaverMiniApps.handleAction(act); }
     else if (act === "UI:TEST_PHONE_ALERT") { sendRemotePhoneTestAlert(); }
     else if (act === "UI:LANG_AR") { setAiLanguage("ar-EG"); logEvent("AI", "Voice language set to Arabic (ar-EG)"); }
     else if (act === "UI:LANG_EN") { setAiLanguage("en-US"); logEvent("AI", "Voice language set to English (en-US)"); }

@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json?v=9" />
   <link rel="apple-touch-icon" href="icon-192.png?v=8" />
   <link rel="icon" type="image/png" href="icon-192.png?v=8" />
-  <link rel="stylesheet" href="styles.css?v=38" />
+  <link rel="stylesheet" href="styles.css?v=39" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
@@ -209,6 +209,17 @@
               <div class="section-row">
                 <h2 class="section-title">Live Overview &amp; Controls</h2>
                 <span class="section-hint" id="heroQuickHint">ESP32 Offline • Tap any card to control</span>
+              </div>
+
+              <!-- 1-Thumb Quick Scenes Ribbon (Flagship Mobile & Desktop Control Strip) -->
+              <div class="quick-scenes-ribbon" role="toolbar" aria-label="Quick Smart Scenes">
+                <button type="button" class="qs-pill" data-quick-scene="FAN:ON,WINDOW:OPEN" data-toast="Max Vent active ✓"><span>🌬️</span><span>Ventilate</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1100,FAN:AUTO,WINDOW:AUTO" data-toast="Sleep Guard (1100) ✓"><span>🌙</span><span>Sleep</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1650,FAN:AUTO" data-toast="Cooking Mode (1650) ✓"><span>🍳</span><span>Cooking</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1250,FAN:AUTO,WINDOW:AUTO" data-toast="Away Shield (1250) ✓"><span>🧳</span><span>Away</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1500,FAN:AUTO,WINDOW:AUTO" data-toast="All AUTO ✓"><span>✨</span><span>Auto</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="BUZZER:MUTE" data-toast="Buzzer muted 30s ✓"><span>🔇</span><span>Mute</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="HARDWARE_TEST" data-toast="Running Self Test ✓"><span>🧪</span><span>Test</span></button>
               </div>
 
               <div class="bento-grid">
@@ -427,9 +438,59 @@
 
             <!-- Mindnest Bottom Plum Action Bar -->
             <form class="mindnest-action-bar" id="quickCmdForm">
-              <input type="text" id="quickCmdInput" placeholder="Quick command (e.g. WINDOW:OPEN, FAN:ON, THRESH:1400, CALIBRATE)..." autocomplete="off" />
-              <button type="submit">SEND COMMAND</button>
+              <input type="text" id="quickCmdInput" dir="auto" placeholder="أمر سريع (شغّل المروحة، افتح الشباك 90°، مؤقت...) / Quick command..." autocomplete="off" />
+              <button type="submit">SEND</button>
             </form>
+
+            <!-- COHESIVE PASTEL MINI-APPS HUB (8 Real Interactive Widgets) -->
+            <div class="miniapps-section">
+              <div class="section-row" style="margin-bottom:8px">
+                <h2 class="section-title" style="font-size:16px">Smart Mini-Apps</h2>
+                <span class="section-hint">Tap any widget or ask HomeSaver AI</span>
+              </div>
+              <div class="miniapps-grid">
+                <button type="button" class="ma-tile ma-tint-peach" data-miniapp="scenes">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">🎭</span><span class="ma-tile-badge">8 modes</span></div>
+                  <div class="ma-tile-title">Smart Scenes</div>
+                  <div class="ma-tile-sub">One-tap lifestyles</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-lavender" data-miniapp="servo">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">🪟</span><span class="ma-tile-badge" id="maBadgeServo">90°</span></div>
+                  <div class="ma-tile-title">Window Dial</div>
+                  <div class="ma-tile-sub">Exact 0–180° servo</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-teal" data-miniapp="timer">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">⏰</span><span class="ma-tile-badge" id="maBadgeTimer">Countdown</span></div>
+                  <div class="ma-tile-title">Smart Timer</div>
+                  <div class="ma-tile-sub">Auto-run actions</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-blue" data-miniapp="calc">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">🧮</span><span class="ma-tile-badge">Fast</span></div>
+                  <div class="ma-tile-title">Calculator</div>
+                  <div class="ma-tile-sub">Quick math &amp; %</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-sand" data-miniapp="unit">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">⇄</span><span class="ma-tile-badge">5 types</span></div>
+                  <div class="ma-tile-title">Converters</div>
+                  <div class="ma-tile-sub">°C/°F · Gas · Units</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-olive" data-miniapp="checklist">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">✅</span><span class="ma-tile-badge" id="maBadgeChecklist">0/6</span></div>
+                  <div class="ma-tile-title">Safety List</div>
+                  <div class="ma-tile-sub">Daily habit checks</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-gold" data-miniapp="notes">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">📝</span><span class="ma-tile-badge" id="maBadgeNotes">1 note</span></div>
+                  <div class="ma-tile-title">Quick Notes</div>
+                  <div class="ma-tile-sub">Saved reminders</div>
+                </button>
+                <button type="button" class="ma-tile ma-tint-rose" data-miniapp="breathe">
+                  <div class="ma-tile-top"><span class="ma-tile-ico">🫧</span><span class="ma-tile-badge">4-7-8</span></div>
+                  <div class="ma-tile-title">Calm Breath</div>
+                  <div class="ma-tile-sub">Guided orb coach</div>
+                </button>
+              </div>
+            </div>
 
             <!-- MULTI-SENSOR SMART INTELLIGENCE BAR -->
             <div class="panel-card smart-fusion-card" id="smartFusionCard">
@@ -1426,12 +1487,28 @@
     </button>
   </nav>
 
+  <!-- MINI-APP FLOATING / BOTTOM-SHEET MODAL -->
+  <div class="ma-modal-overlay" id="miniAppModal" role="dialog" aria-modal="true" aria-label="HomeSaver Mini-App">
+    <div class="ma-modal-card" id="miniAppCard" data-theme="peach">
+      <div class="ma-sheet-handle" aria-hidden="true"></div>
+      <div class="ma-modal-head">
+        <div>
+          <div class="ma-modal-title" id="miniAppTitle">Mini-App</div>
+          <div class="ma-modal-sub" id="miniAppSub">HomeSaver Widget</div>
+        </div>
+        <button class="ai-modal-close" id="closeMiniAppBtn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="ma-modal-body" id="miniAppBody"></div>
+    </div>
+  </div>
+
   <footer role="contentinfo" style="text-align:center;font-size:11px;color:#64748b;padding:8px 14px 72px;opacity:0.88;">
     HomeSaver AI is an assistive monitoring prototype (Relative Gas Index &amp; DHT11 High-Temperature Warning) — not a certified life-safety or fire-detection device.
   </footer>
 
   <script src="js/metrics.js?v=34"></script>
   <script src="js/auth.js?v=34"></script>
-  <script src="app.js?v=34"></script>
+  <script src="app.js?v=35"></script>
+  <script src="js/miniapps.js?v=1"></script>
 </body>
 </html>

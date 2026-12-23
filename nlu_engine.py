@@ -65,6 +65,22 @@ FRANCO_MAP = [
     (r"\b(?:naharda\s*eh|el\s*naharda|youm\s*eh)\b", "النهارده ايه"),
     (r"\b(?:bokra|bukra|bokrah)\b", "بكره"),
     (r"\b(?:kollo\s*on|kolo\s*on|afta7\s*kolo|efta7\s*kolo|shaghal\s*kolo)\b", "افتح كل حاجه"),
+    (r"\b(?:timer|taimer|el\s*timer|monabeh|mnabeh)\b", "مؤقت"),
+    (r"\b(?:calc|calculator|7asba|el\s*7asba|hasba|al\s*hasba)\b", "حاسبه"),
+    (r"\b(?:notes|note|molahzat|mola7zat|daftar|noot)\b", "ملاحظات"),
+    (r"\b(?:checklist|todo|to\s*do|tasks|maham|el\s*maham|qaema|qaima)\b", "قائمه الامان"),
+    (r"\b(?:converter|convert|mo7awel|mohawel)\b", "محول الوحدات"),
+    (r"\b(?:breathe|breathing|tanafos|hodo2|hodoo2|relax)\b", "تنفس"),
+    (r"\b(?:scenes|scene|moods|mood|awda3|awdaa|awda3\s*zakiya)\b", "الاوضاع الذكيه"),
+    (r"\b(?:marwa7a|fan|el\s*fan|elfan)\b", "مروحه"),
+    (r"\b(?:shaghal\s*el\s*shafat|sha8al\s*el\s*shafat)\b", "شغل المروحه"),
+    (r"\b(?:2efel\s*el\s*shafat|efel\s*el\s*shafat)\b", "اقفل المروحه"),
+    (r"\b(?:zawed\s*el\s*7asasya|zawed\s*el\s*hasasya)\b", "زود الحساسيه"),
+    (r"\b(?:2alel\s*el\s*7asasya|qalel\s*el\s*hasasya)\b", "قلل الحساسيه"),
+    (r"\b(?:mosh\s*3ayez|balash|la2|laa)\b", "بلاش"),
+    (r"\b(?:7arara\s*gowa|harara\s*gowa|el\s*gaw\s*gowa)\b", "حراره جوه البيت"),
+    (r"\b(?:el\s*gaw\s*bara|harara\s*bara|el\s*taqs\s*bara)\b", "الطقس برا"),
+    (r"\b(?:fayen|fein|el\s*7ala|el\s*hala|tamenni|tameni)\b", "حاله البيت"),
 ]
 
 # Arabic spoken/written number words -> numeric values (for angles & thresholds)
@@ -340,6 +356,40 @@ VOCAB = {
     "chart": [
         "chart", "graph", "stats", "statistics", "history", "report", "reports", "summary", "percentage", "percentages", "analytics", "log", "logs",
         "رسم", "رسم بياني", "احصاييات", "احصايات", "تقرير", "تقارير", "ملخص", "سجل", "السجل", "نسب", "نسبه", "النسب", "تحليل", "بيانات",
+        "منحني", "جراف", "تطور الغاز", "معدل الغاز", "تاريخ القراءات", "احصائيات اليوم", "التقرير اليومي", "تقرير الاسبوع",
+    ],
+    # 7. Built-in Mini-Apps (World-Class Widgets Hub!)
+    "app_scenes": [
+        "scenes", "scene", "moods", "mood", "presets", "profiles", "smart scenes", "automation", "routines", "routine",
+        "الاوضاع", "اوضاع", "الاوضاع الذكيه", "المشاهد", "مشاهد", "بروفيلات", "بروفايل", "روتين", "اوضاع البيت", "مودات", "مود",
+    ],
+    "app_servo": [
+        "window dial", "servo dial", "precise window", "exact angle", "servo control", "window angle", "shutter dial",
+        "تحكم الشباك", "زاويه الشباك", "الشباك الدقيق", "السيرفو الدقيق", "درجه الشباك", "مؤشر الشباك", "دايل الشباك", "فتح الشباك بالزاويه",
+    ],
+    "app_timer": [
+        "timer", "countdown", "alarm timer", "stopwatch", "set timer", "kitchen timer",
+        "مؤقت", "المؤقت", "تايمر", "التايمر", "عداد", "منبه", "عد تنازلي", "مؤقت ذكي", "مؤقت المطبخ", "اظبط مؤقت", "اعملي تايمر",
+    ],
+    "app_calc": [
+        "calculator", "calc", "open calc", "math tool", "compute",
+        "اله حاسبه", "الاله الحاسبه", "حاسبه", "الحاسبه", "كالكوليتور", "افتح الحاسبه", "اداه الحساب",
+    ],
+    "app_unit": [
+        "unit converter", "converter", "conversion", "convert units",
+        "محول الوحدات", "تحويل الوحدات", "محول", "تحويلات", "تحويل درجات", "حول وحدات",
+    ],
+    "app_checklist": [
+        "checklist", "safety checklist", "todo", "to-do", "tasks", "task list", "inspection list",
+        "قايمه الامان", "قائمه الامان", "قائمة الامان", "مهام", "المهام", "شيك ليست", "قائمه الفحص", "جدول المهام", "فحص الامان اليومي",
+    ],
+    "app_notes": [
+        "notes", "quick notes", "memo", "notepad", "reminders", "reminder", "notebook", "sticky notes",
+        "ملاحظات", "الملاحظات", "ملاحظه", "نوت", "نوته", "نوتس", "مفكره", "تدوينات", "سجل ملاحظات", "فكرني", "تذكير",
+    ],
+    "app_breathe": [
+        "breathe", "breathing", "calm", "relax", "meditate", "meditation", "box breathing", "stress relief", "inhale", "exhale",
+        "تنفس", "التنفس", "تمرين تنفس", "تمارين تنفس", "هدوء", "استرخاء", "اهدي", "روق", "روق اعصابك", "تامل", "شهيق", "زفير",
     ],
 }
 
