@@ -3695,6 +3695,7 @@ async function subscribeNativeWebPush(verbose = true) {
     return false;
   }
   try {
+    await navigator.serviceWorker.register("sw.js").catch(() => {});
     const reg = await navigator.serviceWorker.ready;
     const keyRes = await apiFetch("/api/push/vapid-key");
     const keyData = await keyRes.json();
@@ -3714,10 +3715,21 @@ async function subscribeNativeWebPush(verbose = true) {
       }
     }
     if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: expectedKey,
-      });
+      try {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKey,
+        });
+      } catch (firstErr) {
+        try {
+          const stale = await reg.pushManager.getSubscription();
+          if (stale) await stale.unsubscribe();
+        } catch (_) {}
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedKey,
+        });
+      }
     }
     const subRes = await apiFetch("/api/push/subscribe", {
       method: "POST",
@@ -4041,31 +4053,36 @@ async function sendRemotePhoneTestAlert() {
     return;
   }
 
-  await subscribeNativeWebPush(true);
+  const thisDeviceSubscribed = await subscribeNativeWebPush(true);
   let pushSent = 0;
+  let pushTotal = 0;
   let serverErr = "";
   try {
     const res = await apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await res.json().catch(() => ({}));
     pushSent = Number(data.sent || 0);
+    pushTotal = Number(data.total || pushSent);
     serverErr = data.error || "";
   } catch (e) {
     serverErr = e.message || "Server unreachable";
   }
 
-  if (pushSent > 0) {
-    setStatus(`Test push delivered to ${pushSent} device(s)! Check your phone notification bar.`);
+  if (thisDeviceSubscribed && pushSent > 0) {
+    setStatus(`This device: Linked • Push sent to ${pushSent}/${pushTotal} device(s).`);
   } else {
     sendNativePhoneNotification("[TEST] HomeSaver Alert", "Local test alert is active on this phone.", true);
-    const reason = serverErr || state.lastPushError || "Web Push unavailable";
-    setStatus(`Local alert sent (${reason}).`, true);
+    if (!thisDeviceSubscribed) {
+      setStatus(`This phone push failed: ${state.lastPushError || "PushManager error"} (other devices: ${pushSent}). Local alert sent.`, true);
+    } else {
+      setStatus(`Local alert sent (${serverErr || "Push service rejected delivery"}).`, true);
+    }
   }
   if (navigator.vibrate) { try { navigator.vibrate([180, 80, 220]); } catch (_) {} }
   if (state.ntfyTopic) {
     sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered!", true);
   }
-  logEvent("ALERT", pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : `Local test alert (${serverErr || state.lastPushError || "fallback"})`);
-  typeHeroMessage(pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Local test alert sent — check Settings for push status.", true, false);
+  logEvent("ALERT", thisDeviceSubscribed && pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : `Local test alert (${state.lastPushError || serverErr || "fallback"})`);
+  typeHeroMessage(thisDeviceSubscribed && pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Test alert sent — check Settings for exact phone status.", true, false);
   setTimeout(() => { if (btn) btn.style.opacity = ""; }, 900);
 }
 
@@ -4117,6 +4134,29 @@ function registerPwa() {
       requestWakeLock();
     }
   });
+  initLaunchSplash();
+}
+
+function initLaunchSplash() {
+  const splash = $("hsSplash");
+  if (!splash) return;
+  const orb = $("hsSplashOrb");
+  let dismissed = false;
+  const hideSplash = () => {
+    if (dismissed) return;
+    dismissed = true;
+    splash.classList.add("hide");
+    setTimeout(() => { try { splash.remove(); } catch (_) {} }, 500);
+  };
+  splash.addEventListener("click", () => {
+    if (orb) {
+      orb.classList.add("boost");
+      setTimeout(() => orb.classList.remove("boost"), 260);
+    }
+    if (navigator.vibrate) { try { navigator.vibrate(14); } catch (_) {} }
+    setTimeout(hideSplash, 220);
+  });
+  setTimeout(hideSplash, 2050);
 }
 
 async function syncHistoryFromServer() {

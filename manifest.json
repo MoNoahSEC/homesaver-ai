@@ -1,15 +1,15 @@
 {
   "id": "/",
-  "name": "HomeSaver AI — Smart Gas & Temperature Safety Monitor",
+  "name": "HomeSaver",
   "short_name": "HomeSaver",
-  "description": "Real-time ESP32 Gas & High-Temperature Safety Monitor, Servo Window Control, AI Assistant & Phone Alerts (Prototype — not a certified life-safety device).",
+  "description": "Smart Gas & High-Temperature Safety Monitor, Servo Window Control, AI Assistant & Phone Alerts.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait",
-  "background_color": "#d8e3df",
-  "theme_color": "#d8e3df",
+  "background_color": "#f6f8f7",
+  "theme_color": "#f6f8f7",
   "icons": [
     {
       "src": "/icon-192.png?v=6",

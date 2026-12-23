@@ -9,13 +9,30 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="HomeSaver" />
   <title>HomeSaver AI — Smart Gas &amp; High-Temp Monitor</title>
-  <link rel="manifest" href="manifest.json?v=6" />
+  <link rel="manifest" href="manifest.json?v=7" />
   <link rel="apple-touch-icon" href="icon-192.png?v=6" />
   <link rel="icon" type="image/png" href="icon-192.png?v=6" />
-  <link rel="stylesheet" href="styles.css?v=31" />
+  <link rel="stylesheet" href="styles.css?v=32" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
+  <!-- INTERACTIVE ANIMATED LAUNCH SPLASH -->
+  <div class="hs-splash" id="hsSplash" aria-label="Loading HomeSaver">
+    <div class="hs-splash-stage">
+      <div class="hs-step s1"></div>
+      <div class="hs-step s2"></div>
+      <div class="hs-step s3"></div>
+      <div class="hs-step s4"></div>
+      <div class="hs-step s5"></div>
+      <div class="hs-orb-char" id="hsSplashOrb">
+        <span class="hs-orb-eyes"><i></i><i></i></span>
+      </div>
+    </div>
+    <div class="hs-splash-brand">
+      <span class="hs-splash-title">HomeSaver</span>
+      <span class="hs-splash-dot"></span>
+    </div>
+  </div>
   <div class="app-frame">
     <!-- COMPACT SLEEK DESKTOP RAIL SIDEBAR (4 Cute Rounded Icons Only) -->
     <aside class="sidebar">
@@ -1265,8 +1282,8 @@
     HomeSaver AI is an assistive monitoring prototype (Relative Gas Index &amp; DHT11 High-Temperature Warning) — not a certified life-safety or fire-detection device.
   </footer>
 
-  <script src="js/metrics.js?v=31"></script>
-  <script src="js/auth.js?v=31"></script>
-  <script src="app.js?v=31"></script>
+  <script src="js/metrics.js?v=32"></script>
+  <script src="js/auth.js?v=32"></script>
+  <script src="app.js?v=32"></script>
 </body>
 </html>

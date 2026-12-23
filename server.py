@@ -2415,6 +2415,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/push/test":
+            ws_broadcast({"type": "test_alert", "ts": time.time()})
             sent, total = webpush_native.broadcast_web_push(
                 "[TEST] HomeSaver AI Alert Check",
                 "TEST ONLY: Lock-screen push is active for gas and high-temperature alerts.",
