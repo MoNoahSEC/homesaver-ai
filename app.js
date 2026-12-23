@@ -2677,7 +2677,7 @@ async function queryCopilot(text, fromVoice = false) {
     const res = await apiFetch("/api/copilot", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: msg, telemetry: buildTelemetryPayload(), history }),
+      body: JSON.stringify({ message: msg, telemetry: buildTelemetryPayload(), history, voiceMode: Boolean(fromVoice) }),
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -3059,10 +3059,10 @@ function startListeningCycle() {
       callState.speechPulse = 0.65;
       if ($("callTranscript")) $("callTranscript").textContent = `You: ${preview}`;
       setVoicePillText(preview);
-      // Snappy mobile silence commit: finalize 1.15s after user pauses speaking
+      // Snappy mobile silence commit: finalize 0.75s after user pauses speaking
       clearSilence();
       if (IS_MOBILE_DEVICE) {
-        silenceCommitTimer = setTimeout(() => { try { rec.stop(); } catch (_) {} }, 1150);
+        silenceCommitTimer = setTimeout(() => { try { rec.stop(); } catch (_) {} }, 750);
       }
     }
   };

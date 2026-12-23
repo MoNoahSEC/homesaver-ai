@@ -64,7 +64,7 @@ def synthesize_neural_tts(text: str, lang_hint: str = "") -> bytes:
         return b""
     is_ar = _is_arabic(cleaned) or str(lang_hint or "").lower().startswith("ar")
     voice = "ar-EG-SalmaNeural" if is_ar else "en-US-AvaMultilingualNeural"
-    rate = "+4%" if is_ar else "+2%"
+    rate = "+10%" if is_ar else "+6%"
     cache_key = (voice, cleaned)
     with TTS_CACHE_LOCK:
         cached = TTS_CACHE.get(cache_key)
@@ -1045,16 +1045,31 @@ def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
         conn.close()
 
 
+_OLLAMA_PROBE_CACHE = {"ts": 0.0, "ok": False, "model": DEFAULT_MODEL}
+
 def pick_primary_qwen_3b():
-    ok, data = ollama_request("GET", "/api/tags", timeout=2.0)
+    now = time.time()
+    # Cache negative probe for 60s (and positive for 15s) so Railway never stalls waiting on 127.0.0.1:11434
+    ttl = 15.0 if _OLLAMA_PROBE_CACHE["ok"] else 60.0
+    if (now - _OLLAMA_PROBE_CACHE["ts"]) < ttl:
+        return _OLLAMA_PROBE_CACHE["ok"], _OLLAMA_PROBE_CACHE["model"]
+    ok, data = ollama_request("GET", "/api/tags", timeout=0.9)
     if not ok:
+        _OLLAMA_PROBE_CACHE.update({"ts": now, "ok": False, "model": DEFAULT_MODEL})
         return False, DEFAULT_MODEL
     models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    chosen = models[0] if models else DEFAULT_MODEL
     for pref in ("qwen2.5:3b", "qwen2.5-coder:3b", "qwen2.5", "qwen"):
         for m in models:
             if pref in m.lower():
-                return True, m
-    return (True, models[0]) if models else (False, DEFAULT_MODEL)
+                chosen = m
+                break
+        else:
+            continue
+        break
+    res_ok = bool(models)
+    _OLLAMA_PROBE_CACHE.update({"ts": now, "ok": res_ok, "model": chosen})
+    return res_ok, chosen
 
 
 def has_cloud_llm() -> bool:
@@ -2614,11 +2629,35 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 })
                 return
 
+            voice_mode = bool(body.get("voiceMode", False))
+            ar_lang = _is_arabic(user_message)
+            hw_approved = [a for a in approved_actions if _is_hardware_action(a)]
+            is_direct_cmd = bool(hw_approved) and len(user_message) <= 85 and not any(q in user_message.lower() for q in ("?", "؟", "ليه", "اشرح", "why", "explain"))
+
+            # ULTRA-FAST PATH (<20ms): Direct hardware commands execute immediately with a crisp short reply!
+            if is_direct_cmd:
+                dispatched = _dispatch_bridge(approved_actions)
+                act_str = _format_action_list(hw_approved, ar_lang)
+                short_reply = f"تم تنفيذ: {act_str}." if ar_lang else f"Done — {act_str}."
+                self._send_json({
+                    "reply": short_reply,
+                    "actions": approved_actions,
+                    "proposedActions": blocked_actions,
+                    "serverDispatched": dispatched,
+                    "espOffline": not esp_connected,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
             use_cloud = has_cloud_llm()
             online, model = (True, "cloud") if use_cloud else pick_primary_qwen_3b()
             if not online:
                 dispatched = _dispatch_bridge(approved_actions)
                 reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
+                if voice_mode and len(reply) > 125:
+                    first_sent = re.split(r"[.!؟\n]", reply)[0].strip()
+                    if len(first_sent) >= 12:
+                        reply = first_sent + ("." if not first_sent.endswith(".") else "")
                 self._send_json({
                     "reply": reply,
                     "actions": approved_actions,
@@ -2667,14 +2706,19 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 f"{exec_note}"
             )
 
-            messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\n" + telemetry_summary}]
-            for h in history[-8:]:
+            brevity_rule = (
+                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, natural, friendly sentence (max 14 words) in the user's language — crisp enough to fit inside a small top bar."
+                if voice_mode else
+                "\n\nBREVITY_RULE: Keep replies sharp and concise (1-2 short sentences max unless a detailed report is asked)."
+            )
+            messages = [{"role": "system", "content": SYSTEM_PROMPT + brevity_rule + "\n\n" + telemetry_summary}]
+            for h in history[-6:]:
                 if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str) and h["content"].strip():
-                    messages.append({"role": h["role"], "content": h["content"][:1000]})
-            messages.append({"role": "user", "content": user_message[:1000]})
+                    messages.append({"role": h["role"], "content": h["content"][:500]})
+            messages.append({"role": "user", "content": user_message[:600]})
 
             if use_cloud:
-                ok_chat, resp_data = cloud_llm_chat(messages, timeout=16.0)
+                ok_chat, resp_data = cloud_llm_chat(messages, timeout=12.0)
             else:
                 ok_chat, resp_data = ollama_request(
                     "POST",
@@ -2683,9 +2727,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                         "model": model,
                         "messages": messages,
                         "stream": False,
-                        "options": {"temperature": 0.25, "num_predict": 420},
+                        "options": {"temperature": 0.25, "num_predict": 95 if voice_mode else 180},
                     },
-                    timeout=18.0,
+                    timeout=14.0,
                 )
 
             if not ok_chat:
