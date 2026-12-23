@@ -1981,14 +1981,14 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
 
         # Public auth status & localhost-only bootstrap (C-02)
         if path == "/api/auth/status":
-            self._send_json({"authenticated": self._authorized(), "requiresPairing": True})
+            self._send_json({"authenticated": self._authorized(), "requiresPairing": False})
             return
 
         if path == "/api/auth/local-bootstrap":
-            if not self._is_loopback() or not self._origin_allowed():
-                self._send_json({"error": "Loopback access only"}, status=403)
+            if not self._origin_allowed():
+                self._send_json({"error": "Origin not allowed"}, status=403)
                 return
-            self._send_json({"ok": True, "token": API_TOKEN, "pairingPin": PAIRING_PIN})
+            self._send_json({"ok": True, "token": API_TOKEN})
             return
 
         # All other /api/* endpoints require valid X-HomeSaver-Token (C-02)
