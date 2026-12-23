@@ -409,18 +409,30 @@ function updateMobileDockIndicator(viewId) {
   }
 }
 
-function switchView(viewId) {
-  if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
+const VALID_VIEWS = ["view-home", "view-ble", "view-logs", "view-guide"];
+
+function switchView(viewId, opts = {}) {
+  if (!opts.silent && navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
   if (viewId === "view-copilot") {
     toggleVoicePill();
     return;
   }
+  if (!VALID_VIEWS.includes(viewId)) viewId = "view-home";
   closeAiWindow();
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === viewId));
   document.querySelectorAll(".nav-btn, .m-nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewId);
   });
   updateMobileDockIndicator(viewId);
+
+  // Persist active tab so page refresh never kicks the user back to Home
+  try {
+    sessionStorage.setItem("homesaver_active_view", viewId);
+    localStorage.setItem("homesaver_last_view", viewId);
+    if (window.location.hash !== "#" + viewId) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search + "#" + viewId);
+    }
+  } catch (_) {}
 
   if (viewId === "view-logs") {
     renderHistoryView();
@@ -429,6 +441,46 @@ function switchView(viewId) {
     drawStreamChart("gasChart", state.streamPoints);
   }
 }
+
+// Smart Android & Mobile Back-Stack Handler:
+// 1) Close open overlays/modals -> 2) Exit Settings sub-panel -> 3) Return to Home -> 4) Signal 'home' for double-back exit
+window.__homesaverHandleBack = function () {
+  try {
+    const openOverlays = [
+      ["aiWindowOverlay", () => closeAiWindow()],
+      ["phoneModalOverlay", () => { const el = $("phoneModalOverlay"); if (el) el.classList.remove("open"); }],
+      ["weatherModalOverlay", () => { const el = $("weatherModalOverlay"); if (el) el.classList.remove("open"); }],
+      ["emergencyOverlay", () => { const el = $("emergencyOverlay"); if (el) el.classList.remove("open"); }],
+    ];
+    for (const [id, closer] of openOverlays) {
+      const el = $(id);
+      if (el && (el.classList.contains("open") || el.classList.contains("show"))) {
+        closer();
+        return "handled";
+      }
+    }
+    const vp = $("voicePill");
+    if (vp && vp.classList.contains("show")) {
+      if (typeof closeVoicePill === "function") closeVoicePill();
+      else vp.classList.remove("show");
+      return "handled";
+    }
+    const activeView = document.querySelector(".view.active");
+    const activeId = activeView ? activeView.id : "view-home";
+    if (activeId === "view-ble") {
+      const sub = $("settingsSubView");
+      if (sub && sub.style.display !== "none" && typeof window.__homesaverCloseSettingsSub === "function") {
+        window.__homesaverCloseSettingsSub();
+        return "handled";
+      }
+    }
+    if (activeId !== "view-home") {
+      switchView("view-home");
+      return "handled";
+    }
+  } catch (_) {}
+  return "home";
+};
 
 /* ==================== ESP32 COMMAND DISPATCH ==================== */
 function isSafetyCriticalDuringAlarm(cmd) {
@@ -4081,16 +4133,34 @@ function initSettingsNavigation() {
     sub.querySelectorAll(".settings-subpanel").forEach((p) => {
       p.classList.toggle("active", p.dataset.settingsPanel === key);
     });
+    try {
+      sessionStorage.setItem("homesaver_settings_sub", key);
+      sessionStorage.setItem("homesaver_settings_sub_title", title || "Settings");
+    } catch (_) {}
   };
   const closeSection = () => {
     sub.style.display = "none";
     home.style.display = "block";
+    try {
+      sessionStorage.removeItem("homesaver_settings_sub");
+      sessionStorage.removeItem("homesaver_settings_sub_title");
+    } catch (_) {}
   };
+  window.__homesaverCloseSettingsSub = closeSection;
 
   home.querySelectorAll("[data-settings-open]").forEach((btn) => {
     btn.addEventListener("click", () => openSection(btn.dataset.settingsOpen, btn.dataset.settingsTitle));
   });
   if (backBtn) backBtn.addEventListener("click", closeSection);
+
+  // Restore open Settings sub-section after refresh
+  try {
+    const savedSub = sessionStorage.getItem("homesaver_settings_sub");
+    if (savedSub) {
+      const savedTitle = sessionStorage.getItem("homesaver_settings_sub_title") || "Settings";
+      openSection(savedSub, savedTitle);
+    }
+  } catch (_) {}
 
   if (isRunningInNativeApk()) {
     if ($("apkDownloadBtn")) $("apkDownloadBtn").style.display = "none";
@@ -4478,7 +4548,19 @@ async function init() {
   requestWakeLock();
   maybeShowMobileInstallBanner();
   initHeroAiTicker();
-  requestAnimationFrame(() => updateMobileDockIndicator("view-home"));
+
+  // Restore last active tab on refresh (hash -> sessionStorage -> localStorage -> view-home)
+  let initialView = "view-home";
+  try {
+    const hashView = (window.location.hash || "").replace(/^#/, "");
+    const sessView = sessionStorage.getItem("homesaver_active_view") || localStorage.getItem("homesaver_last_view") || "";
+    if (VALID_VIEWS.includes(hashView)) initialView = hashView;
+    else if (VALID_VIEWS.includes(sessView)) initialView = sessView;
+  } catch (_) {}
+  if (initialView !== "view-home") {
+    switchView(initialView, { silent: true });
+  }
+  requestAnimationFrame(() => updateMobileDockIndicator(initialView));
   window.addEventListener("resize", () => {
     const activeView = document.querySelector(".view.active");
     updateMobileDockIndicator(activeView ? activeView.id : "view-home");

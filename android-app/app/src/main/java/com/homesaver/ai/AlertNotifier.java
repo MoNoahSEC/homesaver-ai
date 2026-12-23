@@ -124,7 +124,7 @@ public final class AlertNotifier {
 
         String channelId = isCritical ? CHANNEL_URGENT : CHANNEL_INFO;
         int accentColor = isCritical ? 0xFFC81E2B : (isTest ? 0xFF168468 : 0xFFF08A5D);
-        String subText = isCritical ? "CRITICAL DANGER" : (isTest ? "SYSTEM VERIFIED" : "DEVICE STATUS");
+        String subText = isCritical ? "CRITICAL GAS & HEAT ALARM" : (isTest ? "SYSTEM VERIFIED" : "LIVE STATUS");
 
         Bitmap largeIcon = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
         Bitmap banner = null;
@@ -134,8 +134,8 @@ public final class AlertNotifier {
             banner = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.notif_banner_test);
         }
 
-        // First line for collapsed preview, full multi-line text for expanded view
-        String collapsedLine = safeBody.contains("\n") ? safeBody.substring(0, safeBody.indexOf('\n')) : safeBody;
+        // Crisp 1-line collapsed summary; full structured multi-line telemetry when expanded
+        String collapsedLine = safeBody.contains("\n") ? safeBody.substring(0, safeBody.indexOf('\n')).trim() : safeBody;
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.drawable.ic_stat_homesaver)
@@ -145,15 +145,16 @@ public final class AlertNotifier {
             .setSubText(subText)
             .setColor(accentColor)
             .setColorized(isCritical)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setPriority(isCritical ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
             .setCategory(isCritical ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setShowWhen(true)
             .setWhen(System.currentTimeMillis())
             .setAutoCancel(true)
-            .setVibrate(isCritical ? new long[]{0, 700, 150, 700, 150, 1000, 200, 700} : new long[]{0, 240, 110, 240})
+            .setVibrate(isCritical ? new long[]{0, 700, 150, 700, 150, 1000, 200, 700} : new long[]{0, 220, 100, 220})
             .setContentIntent(pi)
-            .addAction(R.drawable.ic_stat_homesaver, isCritical ? "Open Emergency View" : "Open HomeSaver", pi);
+            .addAction(R.drawable.ic_stat_homesaver, isCritical ? "Open Emergency View" : "Open Dashboard", pi);
 
         if (isCritical) {
             b.addAction(R.drawable.ic_stat_homesaver, "Inspect Sensors", pi);
@@ -168,6 +169,7 @@ public final class AlertNotifier {
         } else {
             b.setStyle(new NotificationCompat.BigTextStyle()
                 .setBigContentTitle(safeTitle)
+                .setSummaryText(subText)
                 .bigText(safeBody));
         }
 

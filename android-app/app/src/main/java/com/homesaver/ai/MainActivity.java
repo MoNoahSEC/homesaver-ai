@@ -82,13 +82,34 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    private long lastBackPressMs = 0L;
+
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
+        if (webView != null) {
+            webView.evaluateJavascript(
+                "(typeof window.__homesaverHandleBack === 'function' ? window.__homesaverHandleBack() : 'home')",
+                value -> runOnUiThread(() -> {
+                    String cleaned = value == null ? "" : value.replace("\"", "").trim();
+                    if ("handled".equals(cleaned)) {
+                        return;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastBackPressMs < 2000L) {
+                        finish();
+                    } else {
+                        lastBackPressMs = now;
+                        android.widget.Toast.makeText(
+                            MainActivity.this,
+                            "اضغط رجوع مرة أخرى للخروج · Press back again to exit",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show();
+                    }
+                })
+            );
+            return;
         }
+        super.onBackPressed();
     }
 
     private final class NativeBridge {
