@@ -3698,11 +3698,20 @@ async function subscribeNativeWebPush(verbose = true) {
       if (statusEl && verbose) statusEl.textContent = "Server push key unavailable.";
       return false;
     }
+    const expectedKey = urlBase64ToUint8Array(keyData.publicKey);
     let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const cur = new Uint8Array(sub.options.applicationServerKey);
+      const same = cur.length === expectedKey.length && cur.every((b, i) => b === expectedKey[i]);
+      if (!same) {
+        try { await sub.unsubscribe(); } catch (_) {}
+        sub = null;
+      }
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+        applicationServerKey: expectedKey,
       });
     }
     const subRes = await apiFetch("/api/push/subscribe", {
@@ -3993,16 +4002,28 @@ async function requestWakeLock() {
 
 async function sendRemotePhoneTestAlert() {
   const btn = $("quickTestMobileAlertBtn");
-  if (btn) btn.style.opacity = "1";
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    try { state.ws.send(JSON.stringify({ type: "test_alert" })); } catch (_) {}
-  } else {
-    try { await apiFetch("/api/sync/test-alert", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (_) {}
+  if (btn) btn.style.opacity = "0.75";
+  if ("Notification" in window && Notification.permission === "default") {
+    try { await Notification.requestPermission(); } catch (_) {}
+  }
+  if ("Notification" in window && Notification.permission === "granted") {
+    await subscribeNativeWebPush(false);
+  }
+  let pushSent = 0;
+  try {
+    await apiFetch("/api/sync/test-alert", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const res = await apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await res.json().catch(() => ({}));
+    pushSent = Number(data.sent || 0);
+  } catch (_) {}
+  if ("Notification" in window && Notification.permission === "granted" && pushSent === 0) {
+    sendNativePhoneNotification("[TEST] HomeSaver Alert", "Test alert is working on this phone.");
   }
   if (state.ntfyTopic) {
-    sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered from Laptop!", true);
+    sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered!", true);
   }
-  logEvent("ALERT", "Sent instant test alert to connected phone");
+  logEvent("ALERT", pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : "Sent instant test alert to connected devices");
+  typeHeroMessage(pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Test alert triggered — make sure Notifications are enabled in Settings > Phone Alerts Setup.", true, false);
   setTimeout(() => { if (btn) btn.style.opacity = ""; }, 900);
 }
 

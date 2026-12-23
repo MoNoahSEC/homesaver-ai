@@ -776,7 +776,7 @@ void syncTelemetryToCloud(const char* jsonPayload) {
     int code = http.POST((uint8_t*)jsonPayload, strlen(jsonPayload));
     if (code == 200) {
       String resp = http.getString();
-      int idx = resp.indexOf("\"commands\":[");
+      int idx = resp.indexOf("\"commands\"");
       if (idx >= 0) {
         int startArr = resp.indexOf('[', idx);
         int endArr = resp.indexOf(']', startArr);

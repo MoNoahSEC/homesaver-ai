@@ -1057,6 +1057,84 @@ def pick_primary_qwen_3b():
     return (True, models[0]) if models else (False, DEFAULT_MODEL)
 
 
+def has_cloud_llm() -> bool:
+    return bool(
+        os.environ.get("GEMINI_API_KEY", "").strip()
+        or os.environ.get("GROQ_API_KEY", "").strip()
+        or os.environ.get("OPENAI_API_KEY", "").strip()
+    )
+
+
+def cloud_llm_chat(messages: list, timeout: float = 16.0):
+    """Optional cloud LLM fallback for Railway/cloud deploys (Gemini, Groq, or OpenAI)."""
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        try:
+            sys_txt = ""
+            contents = []
+            for m in messages:
+                role = m.get("role")
+                txt = str(m.get("content") or "").strip()
+                if not txt:
+                    continue
+                if role == "system":
+                    sys_txt = (sys_txt + "\n" + txt).strip()
+                else:
+                    contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": txt}]})
+            payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420}}
+            if sys_txt:
+                payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+            model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+            conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=timeout)
+            conn.request(
+                "POST",
+                f"/v1beta/models/{model_name}:generateContent?key={urllib.parse.quote(gemini_key)}",
+                body=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            conn.close()
+            if 200 <= resp.status < 300:
+                data = json.loads(raw)
+                cands = data.get("candidates") or []
+                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                text = "".join(str(p.get("text") or "") for p in parts).strip()
+                if text:
+                    return True, {"message": {"content": text}}
+        except Exception as exc:
+            logger.warning("Cloud Gemini LLM error: %s", exc)
+
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    api_key = groq_key or openai_key
+    if api_key:
+        try:
+            host = "api.groq.com" if groq_key else "api.openai.com"
+            ep = "/openai/v1/chat/completions" if groq_key else "/v1/chat/completions"
+            model_name = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile") if groq_key else os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+            payload = {"model": model_name, "messages": messages, "temperature": 0.25, "max_tokens": 420}
+            conn = http.client.HTTPSConnection(host, timeout=timeout)
+            conn.request(
+                "POST",
+                ep,
+                body=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            conn.close()
+            if 200 <= resp.status < 300:
+                data = json.loads(raw)
+                choices = data.get("choices") or []
+                text = str(((choices[0].get("message") or {}).get("content") or "")).strip() if choices else ""
+                if text:
+                    return True, {"message": {"content": text}}
+        except Exception as exc:
+            logger.warning("Cloud OpenAI/Groq LLM error: %s", exc)
+    return False, {"error": "No cloud LLM configured"}
+
+
 FRANCO_MAP = [
     (r"\b(?:shaghal|shghal|sha8al|shaggal)\b", "شغل"),
     (r"\b(?:2efel|efel|eqfel|aqfel|2fel|efsel|afsel)\b", "اقفل"),
@@ -1971,6 +2049,8 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                         ws_send_json(sock, {"type": "command_rejected", "cmd": raw_cmd, "reason": "Blocked by safety interlock or allowlist"})
                 elif mtype == "test_alert":
                     ws_broadcast({"type": "test_alert", "ts": time.time()}, exclude=sock)
+                    trigger_native_web_push_async("[TEST] HomeSaver Test Alert", "TEST ONLY: Instant phone alert channel is working.", True)
+                    trigger_server_ntfy_async("[TEST] HomeSaver Test Alert", "TEST ONLY: Phone backup alert channel is working.", "4")
                     trigger_native_web_push_async(
                         "[TEST] HomeSaver Test Alert",
                         "TEST ONLY: Instant phone alert channel is working.",
@@ -2217,7 +2297,14 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             HISTORY_STORE.add_sample(tel)
             ws_broadcast({"type": "telemetry", "data": tel})
             maybe_auto_push_alarm(tel)
-            self._send_json({"ok": True, "commands": cmds})
+            # Compact JSON (no space after ':') so ESP32 firmware parser matches "commands":[ reliably
+            compact = json.dumps({"ok": True, "commands": cmds}, separators=(",", ":")).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(compact)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(compact)
             return
 
         # All other POST /api/* require valid X-HomeSaver-Token (C-02)
@@ -2527,7 +2614,8 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 })
                 return
 
-            online, model = pick_primary_qwen_3b()
+            use_cloud = has_cloud_llm()
+            online, model = (True, "cloud") if use_cloud else pick_primary_qwen_3b()
             if not online:
                 dispatched = _dispatch_bridge(approved_actions)
                 reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
@@ -2585,17 +2673,20 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     messages.append({"role": h["role"], "content": h["content"][:1000]})
             messages.append({"role": "user", "content": user_message[:1000]})
 
-            ok_chat, resp_data = ollama_request(
-                "POST",
-                "/api/chat",
-                payload={
-                    "model": model,
-                    "messages": messages,
-                    "stream": False,
-                    "options": {"temperature": 0.25, "num_predict": 420},
-                },
-                timeout=18.0,
-            )
+            if use_cloud:
+                ok_chat, resp_data = cloud_llm_chat(messages, timeout=16.0)
+            else:
+                ok_chat, resp_data = ollama_request(
+                    "POST",
+                    "/api/chat",
+                    payload={
+                        "model": model,
+                        "messages": messages,
+                        "stream": False,
+                        "options": {"temperature": 0.25, "num_predict": 420},
+                    },
+                    timeout=18.0,
+                )
 
             if not ok_chat:
                 dispatched = _dispatch_bridge(approved_actions)
