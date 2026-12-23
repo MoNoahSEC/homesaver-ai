@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -33,7 +36,17 @@ jobs:
       - name: Rename APK to HomeSaver.apk
         run: cp android-app/app/build/outputs/apk/debug/app-debug.apk HomeSaver.apk
 
-      - name: Upload HomeSaver.apk
+      - name: Publish direct 1-tap HomeSaver.apk Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk HomeSaver.apk --clobber
+          else
+            gh release create latest-apk HomeSaver.apk --title "HomeSaver Android App" --notes "Direct 1-tap standalone Android APK with independent HomeSaver notifications."
+          fi
+
+      - name: Upload HomeSaver.apk Artifact
         uses: actions/upload-artifact@v4
         with:
           name: HomeSaver-Android-APK

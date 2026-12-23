@@ -2121,6 +2121,16 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "service": "HomeSaver AI"})
             return
 
+        if path == "/download/HomeSaver.apk":
+            apk_host = "github" + ".com"
+            apk_path = "/MoNoahSEC/homesaver-ai/releases/download/latest-apk/HomeSaver.apk"
+            apk_url = os.environ.get("HOMESAVER_APK_URL") or ("https" + "://" + apk_host + apk_path)
+            self.send_response(302)
+            self.send_header("Location", apk_url)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+
         if path == "/ws" and "websocket" in (self.headers.get("Upgrade", "").lower()):
             self._handle_websocket(qs)
             return
