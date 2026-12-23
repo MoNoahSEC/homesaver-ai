@@ -503,8 +503,8 @@ def enqueue_android_alert(title: str, body: str, urgent: bool = True, is_test: b
         ANDROID_ALERT_SEQ += 1
         ANDROID_ALERT_QUEUE.append({
             "id": ANDROID_ALERT_SEQ,
-            "title": str(title or "HomeSaver Safety Alert")[:140],
-            "body": str(body or "")[:320],
+            "title": str(title or "HomeSaver Safety Alert")[:160],
+            "body": str(body or "")[:480],
             "urgent": bool(urgent),
             "isTest": bool(is_test),
             "ts": int(time.time()),
@@ -600,32 +600,47 @@ def maybe_auto_push_alarm(raw_tel: dict):
             trigger_server_ntfy_async(title, msg, "3")
         return
 
-    # Determine accurate cause (H-05 & H-07)
+    # Determine accurate cause (H-05 & H-07) with detailed engineering telemetry
     gas_high = gas >= thresh
+    lel_pct = round(min(100.0, (ppm / 50000.0) * 100.0), 1) if ppm > 0 else 0.0
+    fan_s = "ON" if tel.get("fan") else "AUTO"
+    win_s = "OPEN" if tel.get("window") else "AUTO"
+    env_line = f"Temp: {temp_c:.1f}°C · Humidity: {int(hum)}% RH" if dht_ok else "Temp: Sensor warming"
+    if light_state == "Dark":
+        env_line += " · Night Guard"
+
     if emergency and not gas_high and not heat_alert:
         cause = "Manual Emergency"
-        title = "HomeSaver MANUAL EMERGENCY ACTIVE"
-        base_msg = f"Manual emergency protocol triggered (Gas {gas} ADC, fan ON, window OPEN)."
+        title = "CRITICAL: MANUAL EMERGENCY LOCKDOWN"
+        base_msg = (
+            f"Gas: {gas} ADC (~{ppm} ppm · {lel_pct}% LEL) | {env_line}\n"
+            f"Auto-Response: Exhaust Fan {fan_s} · Smart Window {win_s} · Siren ACTIVE\n"
+            f"Action: Inspect room and clear alert once safe."
+        )
     elif heat_alert and gas_high:
         cause = "Gas + High Temperature"
-        title = "HomeSaver GAS + HIGH-TEMP ALERT"
-        base_msg = f"CRITICAL: Elevated gas ({gas} ADC / Index {gas_index}) + High Temperature ({temp_c:.1f} C). Ventilate and inspect immediately!"
+        title = "CRITICAL DANGER: GAS LEAK + HIGH HEAT"
+        base_msg = (
+            f"DANGER: {gas} ADC (~{ppm} ppm · {lel_pct}% LEL) + {temp_c:.1f}°C Heat\n"
+            f"Auto-Response: Exhaust Fan {fan_s} · Smart Window {win_s} · Siren ACTIVE\n"
+            f"Action: Cut gas valve immediately, avoid sparks & ventilate!"
+        )
     elif heat_alert and not gas_high:
         cause = "High Temperature Warning"
-        title = "HomeSaver HIGH-TEMPERATURE WARNING"
-        base_msg = f"URGENT: High room temperature ({temp_c:.1f} C) detected by DHT11. Inspect for overheating immediately!"
+        title = "CRITICAL HEAT WARNING — OVERHEATING"
+        base_msg = (
+            f"High Temperature: {temp_c:.1f}°C ({int(hum)}% RH) | Gas: {gas} ADC\n"
+            f"Auto-Response: Exhaust Fan {fan_s} · Smart Window {win_s}\n"
+            f"Action: Check stove, appliances & room ventilation immediately!"
+        )
     else:
         cause = "Gas Alert"
-        title = "HomeSaver GAS LEAK ALERT"
-        base_msg = f"URGENT: Elevated gas detected ({gas} ADC / Index {gas_index} / ~{ppm} ppm est.). Ventilate immediately!"
-
-    env_bits = []
-    if dht_ok:
-        env_bits.append(f"{temp_c:.1f}C / {int(hum)}% RH")
-    if light_state == "Dark":
-        env_bits.append("Night Guard")
-    if env_bits:
-        base_msg += " | " + " · ".join(env_bits)
+        title = "CRITICAL GAS LEAK — EVACUATE & VENTILATE"
+        base_msg = (
+            f"DANGER: {gas} ADC (~{ppm} ppm · {lel_pct}% LEL) | {env_line}\n"
+            f"Auto-Response: Exhaust Fan {fan_s} · Smart Window {win_s} · Siren ACTIVE\n"
+            f"Action: Shut off gas supply, do not switch lights & open windows!"
+        )
 
     should_send = False
     reminder_tag = ""
@@ -1762,57 +1777,105 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Safety score {score}%, gas {gas} ADC ({gas_pct}% of threshold)."
         )
 
+    # 1. Pure, direct outdoor Weather & Forecast answers (NEVER dump gas readings here!)
     if _has_word(msg, [
         "weather", "forecast", "wind", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
-        "outside", "outdoor", "morning", "briefing", "rain", "sunny", "cloudy", "weekly",
+        "outside", "outdoor", "morning", "briefing", "rain", "sunny", "cloudy", "weekly", "tomorrow",
         "what should i wear", "wear", "umbrella", "jacket", "go out", "going out",
-        "الطقس", "طقس", "الجو", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
-        "برا", "بره", "النهارده عامل ايه", "صباح", "مساء", "ازيك", "عامل ايه", "اخبار البيت", "مطر", "مشمس", "غائم", "عاصف", "الاسبوع",
-        "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
+        "الطقس", "طقس", "الجو", "جو", "الدنيا", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
+        "برا", "بره", "مطر", "شتا", "بتمطر", "حر", "برد", "سقعه", "سقعة", "مشمس", "غائم", "عاصف",
+        "الاسبوع", "بكره", "بكرة", "توقعات", "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
     ]):
         wx = fetch_live_weather()
-        greet = build_daily_greeting(wx, tel)
         if wx.get("available"):
+            t_now = float(wx.get("tempC") or 22.0)
+            t_max = int(round(float(wx.get("tempMaxC") or t_now)))
+            t_min = int(round(float(wx.get("tempMinC") or t_now)))
+            wind_k = int(round(float(wx.get("windKmh") or 0)))
+            today_d = (wx.get("weekly") or [{}])[0]
+            rain_p = int(today_d.get("precipProb") or 0)
             wants_outfit = _has_word(msg, ["wear", "umbrella", "jacket", "go out", "going out", "البس", "شمسيه", "جاكيت", "اخرج", "انزل"])
             if wants_outfit:
-                t_now = float(wx.get("tempC") or 22.0)
-                today_d = (wx.get("weekly") or [{}])[0]
-                rain_p = int(today_d.get("precipProb") or 0)
-                wind_k = float(wx.get("windKmh") or 0)
                 if ar:
                     cloth = "ملابس شتوية تقيلة وجاكيت" if t_now < 16 else ("جاكيت خفيف أو كم طويل" if t_now < 22 else "ملابس قطنية خفيفة")
                     rain_tip = f" وخد معاك شمسية (فرصة مطر {rain_p}%)." if rain_p >= 35 else " ومفيش داعي لشمسية."
                     wind_tip = " الرياح نشطة شوية النهاردة." if wind_k >= 25 else ""
-                    return f"الجو دلوقتي {round(t_now)}°C ({wx['conditionAr']}). أنصحك تلبس {cloth}{rain_tip}{wind_tip}"
+                    return f"الجو في {wx['city']} دلوقتي {round(t_now)}°C ({wx['conditionAr']})، أنصحك تلبس {cloth}{rain_tip}{wind_tip}"
                 cloth = "a warm jacket and layers" if t_now < 16 else ("a light jacket or long sleeves" if t_now < 22 else "light breathable clothes")
                 rain_tip = f" Bring an umbrella ({rain_p}% rain chance)." if rain_p >= 35 else " No umbrella needed."
                 wind_tip = " It is breezy outside." if wind_k >= 25 else ""
-                return f"It's currently {round(t_now)}°C ({wx['conditionEn']}). Wear {cloth}.{rain_tip}{wind_tip}"
-            wants_week = _has_word(msg, ["week", "weekly", "7 day", "الاسبوع", "اسبوع", "الايام الجايه", "توقعات"])
+                return f"It's {round(t_now)}°C ({wx['conditionEn']}) in {wx['city']}. Wear {cloth}.{rain_tip}{wind_tip}"
+            wants_week = _has_word(msg, ["week", "weekly", "7 day", "tomorrow", "الاسبوع", "اسبوع", "الايام الجايه", "توقعات", "بكره", "بكرة"])
             weekly = wx.get("weekly") or []
             if wants_week and weekly:
+                if _has_word(msg, ["tomorrow", "بكره", "بكرة"]) and len(weekly) >= 2:
+                    tm = weekly[1]
+                    if ar:
+                        return f"طقس بكرة في {wx['city']}: {tm['conditionAr']}، العظمى {int(round(tm['tempMaxC']))}° والصغرى {int(round(tm['tempMinC']))}° وفرصة المطر {int(tm.get('precipProb') or 0)}%."
+                    return f"Tomorrow in {wx['city']}: {tm['conditionEn']}, High {int(round(tm['tempMaxC']))}°C / Low {int(round(tm['tempMinC']))}°C, rain chance {int(tm.get('precipProb') or 0)}%."
                 if ar:
-                    days_txt = "، ".join(f"{d['dayAr']}: {d['conditionAr']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:7])
-                    return f"توقعات الطقس للأسبوع ({wx['city']}): {days_txt}."
-                days_txt = ", ".join(f"{d['dayEn']}: {d['conditionEn']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:7])
-                return f"7-day weather forecast ({wx['city']}): {days_txt}."
+                    days_txt = "، ".join(f"{d['dayAr']} {d['conditionAr']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:5])
+                    return f"توقعات الطقس ({wx['city']}): {days_txt}."
+                days_txt = ", ".join(f"{d['dayEn']} {d['conditionEn']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:5])
+                return f"Weather forecast ({wx['city']}): {days_txt}."
             if ar:
-                indoor = f" وحرارة الغرفة {temp_c}°C ورطوبة {humidity}%." if (connected and dht_ok) else ""
-                return f"{greet['titleAr']} {greet['shortAr']}{indoor}"
-            indoor = f" Indoor room is {temp_c} C ({humidity}% RH)." if (connected and dht_ok) else ""
-            return f"{greet['titleEn']} {greet['shortEn']}{indoor}"
-        if ar:
-            return f"{greet['titleAr']} تعذر تحديث بيانات الطقس الخارجية حالياً. {greet['shortAr']}"
-        return f"{greet['titleEn']} Outdoor weather is temporarily unavailable. {greet['shortEn']}"
+                rain_note = f"، فرصة المطر {rain_p}%" if rain_p >= 20 else ""
+                return f"الطقس في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})، العظمى {t_max}° والصغرى {t_min}°، والرياح {wind_k} كم/س{rain_note}."
+            rain_note = f", {rain_p}% rain chance" if rain_p >= 20 else ""
+            return f"In {wx['city']} right now: {t_now:.1f}°C ({wx['conditionEn']}), High {t_max}° / Low {t_min}°, wind {wind_k} km/h{rain_note}."
+        return "تعذر جلب بيانات الطقس المباشرة حالياً، جرب تاني بعد ثواني." if ar else "Live weather is temporarily unavailable. Please try again shortly."
 
-    if not connected:
+    # 2. Exact local time & date
+    if _has_word(msg, ["what time", "current time", "time is it", "what date", "today's date", "الساعه كام", "الساعة كام", "الوقت كام", "الوقت دلوقتي", "التاريخ", "النهارده ايه"]):
+        dt_now = datetime.datetime.now()
+        if ar:
+            return f"الساعة دلوقتي {dt_now.strftime('%I:%M %p')} — التاريخ {dt_now.strftime('%Y-%m-%d')}."
+        return f"It's currently {dt_now.strftime('%I:%M %p')} on {dt_now.strftime('%A, %B %d, %Y')}."
+
+    # 3. Quick safe arithmetic calculation
+    math_m = re.search(r"(?<!\w)(-?\d+(?:\.\d+)?)\s*([+\-*/×÷])\s*(-?\d+(?:\.\d+)?)(?!\w)", user_msg)
+    if math_m:
+        try:
+            a_v, op_v, b_v = float(math_m.group(1)), math_m.group(2), float(math_m.group(3))
+            res_v = a_v + b_v if op_v == "+" else (a_v - b_v if op_v == "-" else (a_v * b_v if op_v in ("*", "×") else (a_v / b_v if b_v != 0 else None)))
+            if res_v is not None:
+                clean_r = int(res_v) if res_v == int(res_v) else round(res_v, 3)
+                return f"الناتج هو {clean_r}." if ar else f"The result is {clean_r}."
+        except Exception:
+            pass
+
+    # 4. Warm conversational greetings, identity & capabilities (NO gas dump!)
+    if _has_word(msg, ["hello", "hi", "hey", "who are you", "what can you do", "good morning", "good evening", "اهلا", "مرحبا", "السلام عليكم", "ازيك", "عامل ايه", "انت مين", "اسمك ايه", "تقدر تعمل ايه", "صباح الخير", "مساء الخير"]):
+        if ar:
+            return "أهلاً بيك! أنا مساعد HomeSaver AI الذكي — أقدر أتحكم في المروحة والشباك والإنذار، أحلّل حالة الغاز والحرارة، أقولك الطقس المباشر، وأجاوب على أسئلتك. تأمر بإيه؟"
+        return "Hi! I'm HomeSaver AI — I can control your exhaust fan, smart window & alarms, analyze live gas & thermal safety, check live weather, and answer your questions. How can I help?"
+
+    # 5. Emergency safety advice / project overview
+    if _has_word(msg, ["what to do", "gas leak advice", "safety tips", "اعمل ايه لو", "لو في تسريب", "نصايح الامان", "اشرح المشروع", "ايه هو هوم سيفر", "about homesaver"]):
+        if ar:
+            return "في حالة تسريب غاز: اقفل محبس الغاز فوراً، افتح الشبابيك، ممنوع تشغّل أو تطفي أي مفتاح كهرباء أو تولّع نار، واخرج من المكان — وHomeSaver بيشغّل المروحة ويفتح الشباك ويبعتلك إنذار فوري أوتوماتيك."
+        return "In a gas leak: shut off the main gas valve, open windows, never flip light switches or ignite sparks, and evacuate — HomeSaver automatically triggers the exhaust fan, opens the smart window, and sends an urgent alarm."
+
+    # 6. Deep engineering analysis
+    if _has_word(msg, ["analyze", "analysis", "assessment", "evaluate", "summary", "حلل", "تحليل", "تقييم", "ملخص", "رايك"]):
+        trend_ar = "متصاعد" if rate > 8 else ("متناقص" if rate < -8 else "مستقر")
+        trend_en = "rising" if rate > 8 else ("falling" if rate < -8 else "stable")
+        if ar:
+            return (
+                f"تحليل HomeSaver AI: درجة الأمان {score}%، مستوى الغاز {gas} ADC ({gas_pct}% من حد الإنذار) بمعدل تغيّر {trend_ar} ({rate:+.1f} ADC/s)، "
+                f"والحرارة {temp_c}°C ({humidity}% رطوبة). "
+                + ("الوضع مستقر وآمن تماماً ولا يحتاج تدخل." if score >= 80 and not alarm else "يُنصح بالتهوية الفورية ومراجعة مصدر الغاز أو الحرارة.")
+            )
         return (
-            "الـ ESP32 غير متصل حالياً. وصّله بالـ USB أو البلوتوث لبدء قراءة الغاز والحرارة والإضاءة."
-            if ar else
-            "Your ESP32 is currently disconnected. Connect via USB or BLE to stream live telemetry."
+            f"HomeSaver AI Analysis: Safety Score {score}%, gas at {gas} ADC ({gas_pct}% of threshold, {trend_en} at {rate:+.1f} ADC/s), "
+            f"room {temp_c}°C ({humidity}% RH). "
+            + ("Environment is stable and safe." if score >= 80 and not alarm else "Immediate ventilation and inspection recommended.")
         )
 
+    # 7. Hardware & sensor diagnostics
     if _has_word(msg, ["disconnect", "wiring", "fault", "health", "sensor", "broken", "check", "سنسور", "حساس", "توصيل", "عطل", "فحص"]):
+        if not connected:
+            return "الـ ESP32 غير متصل حالياً. وصّله بالـ Wi-Fi أو USB أو البلوتوث لبدء الفحص." if ar else "ESP32 is currently offline. Connect via Wi-Fi, USB, or BLE to run diagnostics."
         issues = []
         if gas_health != "OK":
             issues.append(f"حساس الغاز P34 ({gas_health})" if ar else f"Gas sensor P34 ({gas_health})")
@@ -1828,16 +1891,16 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             )
         return ("نتيجة الفحص: " if ar else "Hardware diagnostics: ") + "; ".join(issues) + "."
 
-    if _has_word(msg, ["temp", "heat", "hot", "warm", "humid", "climate", "dht", "حراره", "الحراره", "الجو", "رطوبه", "الرطوبه"]):
-        if not dht_ok:
+    if _has_word(msg, ["temp", "heat", "hot", "warm", "humid", "climate", "dht", "حراره", "الحراره", "رطوبه", "الرطوبه"]):
+        if not connected or not dht_ok:
             return (
-                "حساس الحرارة DHT11 على GPIO 14 لا يستجيب حالياً، راجع التوصيلات."
+                "حساس الحرارة DHT11 غير متصل حالياً. لو تقصد حرارة الجو بره، اسألني عن الطقس!"
                 if ar else
-                "DHT11 on GPIO 14 is not responding. Please check wiring."
+                "Room DHT11 sensor is offline. Ask about outdoor weather if you want outside temperature."
             )
         note = (" تحذير ارتفاع حرارة نشط!" if heat_alert else " في المعدل الطبيعي.") if ar else (" High-temperature warning active!" if heat_alert else " Within normal range.")
         return (
-            f"درجة الحرارة {temp_c}°C والرطوبة {humidity}%.{note}"
+            f"درجة حرارة الغرفة {temp_c}°C والرطوبة {humidity}%.{note}"
             if ar else
             f"Room temperature is {temp_c} C with {humidity}% humidity.{note}"
         )
@@ -1849,20 +1912,32 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Ambient light is {light_pct}% ({light_state}), LDR status: {ldr_health}."
         )
 
-    if ar:
-        st_ar = "تحذير ارتفاع حرارة" if (heat_alert and gas < th_on) else ("إنذار تسريب غاز" if alarm else "آمن")
-        clim_ar = f"الحرارة {temp_c}°C والرطوبة {humidity}%" if dht_ok else "حساس الحرارة غير متصل"
+    # 8. Only return gas/home status if user asked about gas, home, sensors, or status
+    if _has_word(msg, ["gas", "leak", "ppm", "adc", "lel", "safe", "safety", "status", "home", "alarm", "fan", "window", "buzzer", "غاز", "تسريب", "امان", "آمن", "حاله", "الحاله", "البيت", "انذار", "مروحه", "شباك", "صفاره", "قراءه", "قراءة"]):
+        if not connected:
+            return (
+                "الـ ESP32 غير متصل حالياً. وصّله بالـ Wi-Fi أو USB أو البلوتوث لبدء قراءة الغاز والحرارة."
+                if ar else
+                "Your ESP32 is currently disconnected. Connect via Wi-Fi, USB, or BLE to stream live telemetry."
+            )
+        if ar:
+            st_ar = "تحذير ارتفاع حرارة" if (heat_alert and gas < th_on) else ("إنذار تسريب غاز" if alarm else "آمن")
+            clim_ar = f"الحرارة {temp_c}°C والرطوبة {humidity}%" if dht_ok else "حساس الحرارة غير متصل"
+            return (
+                f"الحالة الآن: {st_ar} (درجة الأمان {score}%). الغاز {gas} ADC ({gas_pct}% من حد الإنذار / ~{ppm} ppm / {lel}% LEL)، {clim_ar}، الإضاءة {light_pct}%. "
+                f"المروحة {'شغالة' if fan_on else 'مطفية'} ({fan_mode})، الشباك {'مفتوح' if win_open else 'مقفول'}."
+            )
+        status = "high-temperature warning" if (heat_alert and gas < th_on) else ("active gas alarm" if alarm else ("slightly elevated" if gas > th_on * 0.75 else "safe"))
+        env_str = f" Temp {temp_c} C ({humidity}% RH), light {light_pct}% ({light_state})." if dht_ok else f" Light {light_pct}% ({light_state}); DHT11 disconnected."
         return (
-            f"الحالة الآن: {st_ar} (درجة الأمان {score}%). الغاز {gas} ADC ({gas_pct}% من حد الإنذار / تقدير ~{ppm} ppm / {lel}% LEL)، {clim_ar}، الإضاءة {light_pct}%. "
-            f"المروحة {'شغالة' if fan_on else 'مطفية'} ({fan_mode})، الشباك {'مفتوح' if win_open else 'مقفول'}، والبازر {'شغال' if buzzer_on else 'هادي'}."
+            f"Current status is {status}: Gas {gas} ADC ({gas_pct}% of threshold, ~{ppm} ppm est., Safety Score {score}%, trend {rate:+.1f} ADC/s).{env_str} "
+            f"Fan is {'ON' if fan_on else 'OFF'} ({fan_mode}), window is {'OPEN' if win_open else 'CLOSED'} ({win_mode})."
         )
 
-    status = "high-temperature warning" if (heat_alert and gas < th_on) else ("active gas alarm" if alarm else ("slightly elevated" if gas > th_on * 0.75 else "safe"))
-    env_str = f" Temp {temp_c} C ({humidity}% RH), light {light_pct}% ({light_state})." if dht_ok else f" Light {light_pct}% ({light_state}); DHT11 disconnected."
-    return (
-        f"Current status is {status}: Gas {gas} ADC ({gas_pct}% of threshold, ~{ppm} ppm est., Safety Score {score}%, trend {rate:+.1f} ADC/s).{env_str} "
-        f"Fan is {'ON' if fan_on else 'OFF'} ({fan_mode}), window is {'OPEN' if win_open else 'CLOSED'} ({win_mode}), buzzer is {'ON' if buzzer_on else 'OFF'}."
-    )
+    # 9. Smart general fallback — NEVER dump raw gas ADC for unrelated questions!
+    if ar:
+        return "فهمتك! أقدر أساعدك في الطقس، حالة البيت والغاز، تشغيل المروحة أو الشباك، فحص الحساسات، أو الحسابات السريعة — ولإجابات ذكاء اصطناعي مفتوحة على أي سؤال عام، ضيف GEMINI_API_KEY أو GROQ_API_KEY في إعدادات Railway."
+    return "Got it! I can check live weather, analyze home gas & heat safety, control your fan/window/alarms, or run quick math — add GEMINI_API_KEY or GROQ_API_KEY in Railway Variables to unlock unlimited open-domain AI."
 
 
 # -------- HTTP & WEBSOCKET HANDLER --------
@@ -2492,17 +2567,37 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/push/test":
+            mode = str(body.get("mode") or "test").strip().lower()
             with SYNC_LOCK:
                 tel = SHARED_STATE.get("telemetry") or {}
             gas_v = int(tel.get("gas", 0) or 0)
+            ppm_v = int(tel.get("ppm", 0) or 0)
+            lel_v = round(min(100.0, (ppm_v / 50000.0) * 100.0), 1) if ppm_v > 0 else 0.0
             temp_v = tel.get("tempC")
+            hum_v = tel.get("humidity")
             temp_txt = f"{float(temp_v):.1f}°C" if temp_v is not None else "--"
+            hum_txt = f"{int(hum_v)}% RH" if hum_v is not None else "--"
             fan_txt = "ON" if tel.get("fan") else "OFF"
             win_txt = "OPEN" if tel.get("window") else "CLOSED"
-            rich_title = "[TEST] HomeSaver Safety Alert"
-            rich_body = f"Gas: {gas_v} ADC · Temp: {temp_txt} · Fan: {fan_txt} · Window: {win_txt}\nAll live safety alert channels are active."
-            enqueue_android_alert(rich_title, rich_body, urgent=True, is_test=True)
-            ws_broadcast({"type": "test_alert", "title": rich_title, "body": rich_body, "ts": time.time()})
+            if mode == "emergency":
+                demo_gas = max(gas_v, 2480)
+                demo_ppm = max(ppm_v, 1420)
+                demo_lel = round(min(100.0, (demo_ppm / 50000.0) * 100.0), 1)
+                rich_title = "CRITICAL GAS LEAK — EVACUATE & VENTILATE"
+                rich_body = (
+                    f"DANGER: {demo_gas} ADC (~{demo_ppm} ppm · {demo_lel}% LEL) | Temp: {temp_txt} ({hum_txt})\n"
+                    f"Auto-Response: Exhaust Fan ON · Smart Window OPEN · Siren ACTIVE\n"
+                    f"Action: Shut off gas valve immediately & ventilate area."
+                )
+                enqueue_android_alert(rich_title, rich_body, urgent=True, is_test=False)
+            else:
+                rich_title = "[TEST] HomeSaver Protection Active"
+                rich_body = (
+                    f"Gas: {gas_v} ADC (~{ppm_v} ppm · {lel_v}% LEL) | Temp: {temp_txt} ({hum_txt})\n"
+                    f"Fan: {fan_txt} · Window: {win_txt} · Channels: Native + Cloud Ready"
+                )
+                enqueue_android_alert(rich_title, rich_body, urgent=True, is_test=True)
+            ws_broadcast({"type": "test_alert", "title": rich_title, "body": rich_body, "mode": mode, "ts": time.time()})
             sent, total = webpush_native.broadcast_web_push(rich_title, rich_body, True)
             diag = webpush_native.get_last_push_diagnostic()
             topic = load_ntfy_topic()
@@ -2744,9 +2839,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             if not online:
                 dispatched = _dispatch_bridge(approved_actions)
                 reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
-                if voice_mode and len(reply) > 125:
-                    first_sent = re.split(r"[.!؟\n]", reply)[0].strip()
-                    if len(first_sent) >= 12:
+                if voice_mode and len(reply) > 190:
+                    first_sent = re.split(r"(?<!\d)\.(?!\d)|[!؟\n]", reply)[0].strip()
+                    if len(first_sent) >= 14:
                         reply = first_sent + ("." if not first_sent.endswith(".") else "")
                 self._send_json({
                     "reply": reply,

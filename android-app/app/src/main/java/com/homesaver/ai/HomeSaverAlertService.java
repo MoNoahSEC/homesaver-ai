@@ -123,7 +123,8 @@ public class HomeSaverAlertService extends Service {
                             this,
                             item.optString("title", "HomeSaver Safety Alert"),
                             item.optString("body", "Check HomeSaver immediately."),
-                            item.optBoolean("isTest", false)
+                            item.optBoolean("isTest", false),
+                            item.optBoolean("urgent", true)
                         );
                     }
                 }

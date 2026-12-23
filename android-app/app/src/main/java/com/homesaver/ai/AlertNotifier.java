@@ -17,7 +17,8 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 
 public final class AlertNotifier {
-    public static final String CHANNEL_URGENT = "homesaver_urgent_alerts_v1";
+    public static final String CHANNEL_URGENT = "homesaver_emergency_alarm_v2";
+    public static final String CHANNEL_INFO = "homesaver_status_test_v2";
     public static final String CHANNEL_MONITOR = "homesaver_monitor_fg_v1";
     public static final int FG_NOTIFICATION_ID = 1001;
     private static int nextAlertId = 2000;
@@ -29,24 +30,48 @@ public final class AlertNotifier {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
+        Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        if (alarmSound == null) {
+            alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        }
+        AudioAttributes alarmAttrs = new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build();
+
         NotificationChannel urgent = new NotificationChannel(
             CHANNEL_URGENT,
-            "HomeSaver Urgent Gas & Heat Alerts",
+            "HomeSaver Critical Gas & Heat Alarms",
             NotificationManager.IMPORTANCE_HIGH
         );
-        urgent.setDescription("Instant red-alert lock-screen notifications for gas leaks, high temperature, and tests.");
+        urgent.setDescription("High-priority red emergency alarms for gas leaks, overheating, and critical safety events.");
         urgent.enableLights(true);
-        urgent.setLightColor(Color.rgb(217, 35, 50));
+        urgent.setLightColor(Color.rgb(200, 30, 43));
         urgent.enableVibration(true);
-        urgent.setVibrationPattern(new long[]{0, 600, 140, 600, 140, 900});
+        urgent.setVibrationPattern(new long[]{0, 700, 150, 700, 150, 1000, 200, 700});
         urgent.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-        AudioAttributes attrs = new AudioAttributes.Builder()
+        urgent.setSound(alarmSound, alarmAttrs);
+        nm.createNotificationChannel(urgent);
+
+        Uri infoSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        AudioAttributes infoAttrs = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build();
-        urgent.setSound(alarmSound, attrs);
-        nm.createNotificationChannel(urgent);
+
+        NotificationChannel info = new NotificationChannel(
+            CHANNEL_INFO,
+            "HomeSaver System Status & Tests",
+            NotificationManager.IMPORTANCE_HIGH
+        );
+        info.setDescription("Verification alerts, telemetry snapshots, and device status updates.");
+        info.enableLights(true);
+        info.setLightColor(Color.rgb(240, 138, 93));
+        info.enableVibration(true);
+        info.setVibrationPattern(new long[]{0, 240, 110, 240});
+        info.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        info.setSound(infoSound, infoAttrs);
+        nm.createNotificationChannel(info);
 
         NotificationChannel fg = new NotificationChannel(
             CHANNEL_MONITOR,
@@ -67,7 +92,7 @@ public final class AlertNotifier {
         return new NotificationCompat.Builder(ctx, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_homesaver)
             .setContentTitle("HomeSaver Protection Active")
-            .setContentText("Monitoring live gas & temperature alerts")
+            .setContentText("Monitoring live gas, thermal & auto-mitigation sensors")
             .setColor(0xFFF08A5D)
             .setOngoing(true)
             .setSilent(true)
@@ -76,40 +101,63 @@ public final class AlertNotifier {
     }
 
     public static void showAlert(Context ctx, String title, String body, boolean isTest) {
+        showAlert(ctx, title, body, isTest, !isTest);
+    }
+
+    public static void showAlert(Context ctx, String title, String body, boolean isTest, boolean urgent) {
         ensureChannels(ctx);
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
+        int notifId = nextAlertId++;
         Intent openIntent = new Intent(ctx, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(
-            ctx, nextAlertId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
-        Bitmap largeIcon = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
-        Bitmap banner = BitmapFactory.decodeResource(
-            ctx.getResources(),
-            isTest ? R.drawable.notif_banner_test : R.drawable.notif_banner_alert
+            ctx, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         String safeTitle = (title != null && !title.trim().isEmpty()) ? title : "HomeSaver Safety Alert";
         String safeBody = (body != null && !body.trim().isEmpty()) ? body : "Check your HomeSaver live dashboard immediately.";
+        String upper = safeTitle.toUpperCase();
+        boolean isStatusOnly = !isTest && (!urgent || upper.contains("OFFLINE") || upper.contains("ONLINE") || upper.contains("ALL CLEAR"));
+        boolean isCritical = !isTest && !isStatusOnly;
 
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_URGENT)
+        String channelId = isCritical ? CHANNEL_URGENT : CHANNEL_INFO;
+        int accentColor = isCritical ? 0xFFC81E2B : (isTest ? 0xFF168468 : 0xFFF08A5D);
+        String subText = isCritical ? "CRITICAL DANGER" : (isTest ? "SYSTEM VERIFIED" : "DEVICE STATUS");
+
+        Bitmap largeIcon = BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
+        Bitmap banner = null;
+        if (isCritical) {
+            banner = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.notif_banner_alert);
+        } else if (isTest) {
+            banner = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.notif_banner_test);
+        }
+
+        // First line for collapsed preview, full multi-line text for expanded view
+        String collapsedLine = safeBody.contains("\n") ? safeBody.substring(0, safeBody.indexOf('\n')) : safeBody;
+
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.drawable.ic_stat_homesaver)
             .setLargeIcon(largeIcon)
             .setContentTitle(safeTitle)
-            .setContentText(safeBody)
-            .setColor(0xFFD92332)
-            .setColorized(true)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentText(collapsedLine)
+            .setSubText(subText)
+            .setColor(accentColor)
+            .setColorized(isCritical)
+            .setPriority(isCritical ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
+            .setCategory(isCritical ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
             .setAutoCancel(true)
-            .setVibrate(new long[]{0, 600, 140, 600, 140, 900})
-            .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_LIGHTS)
+            .setVibrate(isCritical ? new long[]{0, 700, 150, 700, 150, 1000, 200, 700} : new long[]{0, 240, 110, 240})
             .setContentIntent(pi)
-            .addAction(R.drawable.ic_stat_homesaver, "Open HomeSaver", pi);
+            .addAction(R.drawable.ic_stat_homesaver, isCritical ? "Open Emergency View" : "Open HomeSaver", pi);
+
+        if (isCritical) {
+            b.addAction(R.drawable.ic_stat_homesaver, "Inspect Sensors", pi);
+        }
 
         if (banner != null) {
             b.setStyle(new NotificationCompat.BigPictureStyle()
@@ -118,9 +166,11 @@ public final class AlertNotifier {
                 .setBigContentTitle(safeTitle)
                 .setSummaryText(safeBody));
         } else {
-            b.setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody));
+            b.setStyle(new NotificationCompat.BigTextStyle()
+                .setBigContentTitle(safeTitle)
+                .bigText(safeBody));
         }
 
-        nm.notify(nextAlertId++, b.build());
+        nm.notify(notifId, b.build());
     }
 }

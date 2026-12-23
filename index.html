@@ -473,128 +473,252 @@
             <span class="log-tag ble" id="hubLinkBadge" style="position:relative;z-index:2">Ready</span>
           </div>
 
-          <div class="mindnest-sheet settings-simple-sheet">
-            <!-- 1. DEVICE CONNECTION (Zero Duplicate Buttons) -->
-            <div class="panel-card settings-clean-card">
-              <div class="settings-card-head">
-                <div>
-                  <h3 class="section-title" style="font-size:15px">Device Connection</h3>
-                  <div class="section-hint" id="smartConnectHint">Tap Smart Connect to pair your ESP32 via Bluetooth or USB automatically.</div>
+          <div class="mindnest-sheet settings-simple-sheet" id="settingsRoot">
+            <!-- SETTINGS HOME MENU (Apple / Nest-style hierarchical drill-down) -->
+            <div class="settings-home-menu" id="settingsHomeMenu">
+              <div class="settings-hero-strip">
+                <div class="settings-hero-strip-item">
+                  <span class="shs-label">App Mode</span>
+                  <strong class="shs-val" id="settingsAppModeVal">Web Dashboard</strong>
+                </div>
+                <div class="settings-hero-strip-item">
+                  <span class="shs-label">Alert Engine</span>
+                  <strong class="shs-val ok" id="settingsAlertModeVal">Live Protection</strong>
+                </div>
+                <div class="settings-hero-strip-item">
+                  <span class="shs-label">Hardware</span>
+                  <strong class="shs-val" id="settingsHwModeVal">Standby</strong>
                 </div>
               </div>
-              <div class="settings-controls-grid">
-                <button class="pill-btn plum" id="hubSmartConnectBtn" type="button">Smart Connect</button>
-                <button class="pill-btn dark" id="bleConnectBtn" type="button">
-                  <span class="dot" id="bleDot"></span>
-                  <span id="bleBtnText">Bluetooth</span>
+
+              <div class="settings-group-label">Device &amp; Alerts</div>
+              <div class="settings-menu-group">
+                <button class="settings-menu-row" type="button" data-settings-open="connection" data-settings-title="Connection &amp; Hardware">
+                  <span class="smr-icon teal">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Connection &amp; Hardware</span>
+                    <span class="smr-sub">Smart Connect, Bluetooth, USB &amp; Auto-Reconnect</span>
+                  </span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
                 </button>
-                <button class="pill-btn" id="usbConnectBtn" type="button">
-                  <span class="dot" id="usbDot"></span>
-                  <span id="usbBtnText">USB</span>
+
+                <button class="settings-menu-row" type="button" data-settings-open="wifi" data-settings-title="Wi-Fi &amp; Power Bank Cloud">
+                  <span class="smr-icon indigo">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Wi-Fi &amp; Power Bank Cloud</span>
+                    <span class="smr-sub">2.4 GHz credentials &amp; standalone cloud sync</span>
+                  </span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
                 </button>
-                <button class="pill-btn" id="bleAutoReconnectBtn" type="button">
-                  <span class="dot online" id="bleAutoReconnectDot"></span>
-                  <span id="bleAutoReconnectText">Auto-Reconnect: ON</span>
+
+                <button class="settings-menu-row" type="button" data-settings-open="alerts" data-settings-title="Alerts, Sound &amp; Native App">
+                  <span class="smr-icon crimson">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Alerts, Sound &amp; Native App</span>
+                    <span class="smr-sub">Emergency demo, test push, sound &amp; weather city</span>
+                  </span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
                 </button>
-                <button class="pill-btn coral" id="smartFixActionBtn" type="button" style="display:none">Auto-Fix Now</button>
+              </div>
+
+              <div class="settings-group-label">Safety, Diagnostics &amp; System</div>
+              <div class="settings-menu-group">
+                <button class="settings-menu-row" type="button" data-settings-open="safety" data-settings-title="Safety Mode &amp; Sensitivity">
+                  <span class="smr-icon emerald">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Safety Mode &amp; Sensitivity</span>
+                    <span class="smr-sub">Home / Night / Away presets, Gas threshold &amp; AI</span>
+                  </span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
+                </button>
+
+                <button class="settings-menu-row" type="button" data-settings-open="diagnostics" data-settings-title="Hardware &amp; Actuator Tests">
+                  <span class="smr-icon amber">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Hardware &amp; Actuator Tests</span>
+                    <span class="smr-sub">Live sensor pins, Fan, Window, Buzzer &amp; Lockdown</span>
+                  </span>
+                  <span class="diag-badge offline" id="diagSummaryBadge" style="margin-right:6px">Offline</span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
+                </button>
+
+                <button class="settings-menu-row" type="button" data-settings-open="system" data-settings-title="Security, Firmware &amp; Terminal">
+                  <span class="smr-icon slate">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  </span>
+                  <span class="smr-copy">
+                    <span class="smr-title">Security, Firmware &amp; Terminal</span>
+                    <span class="smr-sub">Server hardening, USB Firmware Flasher &amp; Console</span>
+                  </span>
+                  <span class="smr-chevron" aria-hidden="true">&#8250;</span>
+                </button>
               </div>
             </div>
 
-            <!-- 1B. ESP32 WI-FI & POWER BANK CLOUD LINK -->
-            <div class="panel-card settings-clean-card">
-              <div class="settings-card-head">
-                <div>
-                  <h3 class="section-title" style="font-size:15px">ESP32 Wi-Fi &amp; Power Bank Sync</h3>
-                  <div class="section-hint" id="wifiSaveHint">Save your 2.4 GHz Wi-Fi once over USB or Bluetooth — then unplug and run ESP32 on any Power Bank to stream live readings here.</div>
-                </div>
-              </div>
-              <div class="wifi-settings-grid">
-                <input class="wifi-input" id="wifiSsidInput" type="text" placeholder="Wi-Fi Name (2.4 GHz SSID)" autocomplete="off" aria-label="Wi-Fi SSID" />
-                <input class="wifi-input" id="wifiPassInput" type="password" placeholder="Wi-Fi Password" autocomplete="new-password" aria-label="Wi-Fi Password" />
-                <input class="wifi-input wifi-url-input" id="wifiCloudUrlInput" type="url" placeholder="Cloud Telemetry URL" autocomplete="off" aria-label="Cloud Telemetry URL" />
-                <button class="pill-btn plum" id="wifiSaveBtn" type="button">Save Wi-Fi to ESP32</button>
-              </div>
-            </div>
-
-            <!-- 2. MOBILE ALERTS & WEATHER LOCATION -->
-            <div class="panel-card settings-clean-card">
-              <div class="settings-card-head">
-                <div>
-                  <h3 class="section-title" style="font-size:15px">Phone Alerts &amp; Weather</h3>
-                  <div class="section-hint">Enable lock-screen push notifications and choose your weather city</div>
-                </div>
-              </div>
-              <div class="settings-controls-grid">
-                <button class="pill-btn dark" id="phoneLinkBtn" type="button">
-                  <span class="dot" id="phoneSyncDot"></span>
-                  <span id="phoneLinkBtnText">Phone Alerts Setup</span>
+            <!-- DEDICATED SUB-PAGE VIEW (Slides in when a category is tapped) -->
+            <div class="settings-subview" id="settingsSubView" style="display:none">
+              <div class="settings-sub-topbar">
+                <button class="settings-back-btn" id="settingsBackBtn" type="button">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  <span>Settings</span>
                 </button>
-                <button class="pill-btn" id="quickTestMobileAlertBtn" type="button">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
-                  <span>Send Test Alert</span>
-                </button>
-                <a class="pill-btn coral" href="/download/HomeSaver.apk" style="text-decoration:none;justify-content:center">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <span>Download Android APK</span>
-                </a>
-                <label class="settings-city-wrap" for="wxCitySelect">
-                  <span>City</span>
-                  <select id="wxCitySelect" aria-label="Weather city">
-                    <option value="30.0444,31.2357,Cairo">Cairo</option>
-                    <option value="31.2001,29.9187,Alexandria">Alexandria</option>
-                    <option value="30.0131,31.2089,Giza">Giza</option>
-                    <option value="31.0409,31.3785,Mansoura">Mansoura</option>
-                    <option value="24.7136,46.6753,Riyadh">Riyadh</option>
-                    <option value="25.2048,55.2708,Dubai">Dubai</option>
-                    <option value="51.5072,-0.1276,London">London</option>
-                  </select>
-                </label>
-                <button class="pill-btn" id="audioToggleBtn" type="button">Web Beep: ON</button>
+                <h2 class="settings-sub-title" id="settingsSubTitle">Settings</h2>
               </div>
-              <div class="section-hint" id="settingsAlertStatus" style="margin-top:8px;font-weight:600;color:#1d645b"></div>
-            </div>
 
-            <!-- 3. SAFETY MODE, SENSITIVITY & CALIBRATION -->
-            <div class="panel-card panel-pastel-sage settings-clean-card">
-              <div class="settings-card-head">
-                <div>
-                  <h3 class="section-title" style="font-size:15px">Safety Mode &amp; Sensitivity</h3>
-                  <div class="section-hint">Choose a preset or fine-tune the gas alert threshold</div>
+              <!-- SUBPANEL 1: CONNECTION & HARDWARE -->
+              <div class="settings-subpanel" data-settings-panel="connection">
+                <div class="panel-card settings-clean-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">Device Connection</h3>
+                      <div class="section-hint" id="smartConnectHint">Tap Smart Connect to pair your ESP32 via Bluetooth or USB automatically.</div>
+                    </div>
+                  </div>
+                  <div class="settings-controls-grid">
+                    <button class="pill-btn plum" id="hubSmartConnectBtn" type="button">Smart Connect</button>
+                    <button class="pill-btn dark" id="bleConnectBtn" type="button">
+                      <span class="dot" id="bleDot"></span>
+                      <span id="bleBtnText">Bluetooth</span>
+                    </button>
+                    <button class="pill-btn" id="usbConnectBtn" type="button">
+                      <span class="dot" id="usbDot"></span>
+                      <span id="usbBtnText">USB</span>
+                    </button>
+                    <button class="pill-btn" id="bleAutoReconnectBtn" type="button">
+                      <span class="dot online" id="bleAutoReconnectDot"></span>
+                      <span id="bleAutoReconnectText">Auto-Reconnect: ON</span>
+                    </button>
+                    <button class="pill-btn coral" id="smartFixActionBtn" type="button" style="display:none">Auto-Fix Now</button>
+                  </div>
                 </div>
               </div>
-              <div class="control-group">
-                <div class="seg-group" role="group" aria-label="Safety profile">
-                  <button class="profile-pill active" data-profile="kitchen" type="button">Home</button>
-                  <button class="profile-pill" data-profile="sleep" type="button">Night Sleep</button>
-                  <button class="profile-pill" data-profile="away" type="button">Away Guard</button>
-                </div>
 
-                <label style="font-size:12.5px;font-weight:700">Gas Alarm Threshold: <span id="sliderThreshLabel">1500</span> ADC</label>
-                <div class="range-row">
-                  <input type="range" id="threshSlider" min="400" max="2500" step="50" value="1500" />
-                  <button class="pill-btn plum" id="pushThreshBtn" type="button">Apply</button>
-                </div>
-
-                <div class="settings-controls-grid" style="margin-top:4px">
-                  <button class="pill-btn" data-cmd="CALIBRATE" type="button">Calibrate Sensor</button>
-                  <button class="pill-btn" id="simToggleBtn" type="button">Demo Sim: OFF</button>
-                  <button class="pill-btn" id="aiStatusBtn" type="button">
-                    <span class="dot" id="aiDot"></span>
-                    <span id="aiStatusText">HomeSaver AI</span>
-                  </button>
+              <!-- SUBPANEL 2: WI-FI & POWER BANK CLOUD -->
+              <div class="settings-subpanel" data-settings-panel="wifi">
+                <div class="panel-card settings-clean-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">ESP32 Wi-Fi &amp; Power Bank Sync</h3>
+                      <div class="section-hint" id="wifiSaveHint">Save your 2.4 GHz Wi-Fi once over USB or Bluetooth — then unplug and run ESP32 on any Power Bank to stream live readings here.</div>
+                    </div>
+                  </div>
+                  <div class="wifi-settings-grid">
+                    <input class="wifi-input" id="wifiSsidInput" type="text" placeholder="Wi-Fi Name (2.4 GHz SSID)" autocomplete="off" aria-label="Wi-Fi SSID" />
+                    <input class="wifi-input" id="wifiPassInput" type="password" placeholder="Wi-Fi Password" autocomplete="new-password" aria-label="Wi-Fi Password" />
+                    <input class="wifi-input wifi-url-input" id="wifiCloudUrlInput" type="url" placeholder="Cloud Telemetry URL" autocomplete="off" aria-label="Cloud Telemetry URL" />
+                    <button class="pill-btn plum" id="wifiSaveBtn" type="button">Save Wi-Fi to ESP32</button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <!-- COLLAPSIBLE ADVANCED HARDWARE & DIAGNOSTICS (Cleanly tucked away) -->
-            <details class="settings-advanced-drawer" id="advancedSettingsDrawer">
-              <summary class="settings-advanced-summary">
-                <span>Advanced Hardware, Diagnostics &amp; Firmware</span>
-                <span class="diag-badge offline" id="diagSummaryBadge">Offline</span>
-              </summary>
+              <!-- SUBPANEL 3: ALERTS, SOUND & NATIVE APP -->
+              <div class="settings-subpanel" data-settings-panel="alerts">
+                <div class="panel-card settings-clean-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">Phone Alerts &amp; Emergency Demo</h3>
+                      <div class="section-hint">Test lock-screen notifications or preview a full CRITICAL gas emergency alert</div>
+                    </div>
+                  </div>
+                  <div class="native-apk-status-pill" id="nativeApkActiveBadge" style="display:none">
+                    <span class="dot online"></span>
+                    <span>Native Android App Installed · Live Background Protection Active</span>
+                  </div>
+                  <div class="settings-controls-grid">
+                    <button class="pill-btn dark" id="phoneLinkBtn" type="button">
+                      <span class="dot" id="phoneSyncDot"></span>
+                      <span id="phoneLinkBtnText">Phone Alerts Setup</span>
+                    </button>
+                    <button class="pill-btn" id="quickTestMobileAlertBtn" type="button">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+                      <span>Send Detailed Test Alert</span>
+                    </button>
+                    <button class="pill-btn danger" id="simCriticalAlertBtn" type="button">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                      <span>Simulate Critical Gas Emergency</span>
+                    </button>
+                    <a class="pill-btn coral" id="apkDownloadBtn" href="/download/HomeSaver.apk" style="text-decoration:none;justify-content:center">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                      <span>Download Android APK</span>
+                    </a>
+                  </div>
+                  <div class="section-hint" id="settingsAlertStatus" style="margin-top:10px;font-weight:600;color:#1d645b"></div>
+                </div>
 
-              <div class="settings-advanced-body">
-                <!-- Sensor Health -->
+                <div class="panel-card settings-clean-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">Sound &amp; Weather Region</h3>
+                      <div class="section-hint">Configure local weather forecast city and dashboard audio feedback</div>
+                    </div>
+                  </div>
+                  <div class="settings-controls-grid">
+                    <label class="settings-city-wrap" for="wxCitySelect">
+                      <span>City</span>
+                      <select id="wxCitySelect" aria-label="Weather city">
+                        <option value="30.0444,31.2357,Cairo">Cairo</option>
+                        <option value="31.2001,29.9187,Alexandria">Alexandria</option>
+                        <option value="30.0131,31.2089,Giza">Giza</option>
+                        <option value="31.0409,31.3785,Mansoura">Mansoura</option>
+                        <option value="24.7136,46.6753,Riyadh">Riyadh</option>
+                        <option value="25.2048,55.2708,Dubai">Dubai</option>
+                        <option value="51.5072,-0.1276,London">London</option>
+                      </select>
+                    </label>
+                    <button class="pill-btn" id="audioToggleBtn" type="button">Web Beep: ON</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SUBPANEL 4: SAFETY MODE & SENSITIVITY -->
+              <div class="settings-subpanel" data-settings-panel="safety">
+                <div class="panel-card panel-pastel-sage settings-clean-card">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">Safety Mode &amp; Sensitivity</h3>
+                      <div class="section-hint">Choose a preset or fine-tune the gas alert threshold</div>
+                    </div>
+                  </div>
+                  <div class="control-group">
+                    <div class="seg-group" role="group" aria-label="Safety profile">
+                      <button class="profile-pill active" data-profile="kitchen" type="button">Home</button>
+                      <button class="profile-pill" data-profile="sleep" type="button">Night Sleep</button>
+                      <button class="profile-pill" data-profile="away" type="button">Away Guard</button>
+                    </div>
+
+                    <label style="font-size:12.5px;font-weight:700">Gas Alarm Threshold: <span id="sliderThreshLabel">1500</span> ADC</label>
+                    <div class="range-row">
+                      <input type="range" id="threshSlider" min="400" max="2500" step="50" value="1500" />
+                      <button class="pill-btn plum" id="pushThreshBtn" type="button">Apply</button>
+                    </div>
+
+                    <div class="settings-controls-grid" style="margin-top:4px">
+                      <button class="pill-btn" data-cmd="CALIBRATE" type="button">Calibrate Sensor</button>
+                      <button class="pill-btn" id="simToggleBtn" type="button">Demo Sim: OFF</button>
+                      <button class="pill-btn" id="aiStatusBtn" type="button">
+                        <span class="dot" id="aiDot"></span>
+                        <span id="aiStatusText">HomeSaver AI</span>
+                      </button>
+                    </div>
+                    <div style="margin-top:8px">
+                      <label style="font-size:12px;font-weight:700">Demo Gas Level: <span id="simGasLabel">0</span> ADC <input type="range" id="simGasSlider" min="250" max="3500" step="20" value="420" style="vertical-align:middle;width:130px;margin-left:8px" /></label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SUBPANEL 5: HARDWARE & ACTUATOR DIAGNOSTICS -->
+              <div class="settings-subpanel" data-settings-panel="diagnostics">
                 <div class="panel-card" id="hwDiagnosticsCard">
                   <div class="section-row" style="margin-bottom:10px">
                     <div>
@@ -633,8 +757,10 @@
                     </div>
                   </div>
                 </div>
+              </div>
 
-                <!-- Security & Server Health -->
+              <!-- SUBPANEL 6: SECURITY, FIRMWARE & TERMINAL -->
+              <div class="settings-subpanel" data-settings-panel="system">
                 <div class="panel-card panel-pastel-blue" id="secDiagCard">
                   <div class="section-row" style="margin-bottom:10px">
                     <div>
@@ -654,12 +780,11 @@
                   </div>
                 </div>
 
-                <!-- Firmware Installer & Demo Slider -->
                 <div class="panel-card panel-pastel-peach" id="firmwareInstallerCard" style="padding:15px 18px">
                   <div class="firmware-card-row">
                     <div class="firmware-card-info">
                       <div class="section-title" style="font-size:14.5px">1-Click ESP32 Firmware Installer</div>
-                      <div class="section-hint" style="margin-top:2px">Flash HomeSaver firmware over USB in Chrome or Edge.</div>
+                      <div class="section-hint" style="margin-top:2px">Flash HomeSaver firmware over USB in Chrome or Edge (CP2102 / CH340).</div>
                     </div>
                     <div class="firmware-install-wrap">
                       <esp-web-install-button id="espFirmwareInstallBtn" manifest="/firmware/manifest.json">
@@ -669,23 +794,14 @@
                       </esp-web-install-button>
                     </div>
                   </div>
-                  <div class="firmware-drivers">
-                    <div class="firmware-driver-links">
-                      <span>USB Drivers:</span>
-                      <a class="driver-link" href="https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers" target="_blank" rel="noopener noreferrer">CP2102</a>
-                      <a class="driver-link" href="https://www.wch-ic.com/downloads/CH341SER_ZIP.html" target="_blank" rel="noopener noreferrer">CH340</a>
-                    </div>
-                    <label style="font-size:12px;font-weight:700">Demo Gas: <span id="simGasLabel">0</span> ADC <input type="range" id="simGasSlider" min="250" max="3500" step="20" value="420" style="vertical-align:middle;width:110px" /></label>
-                  </div>
                 </div>
 
-                <!-- Serial Terminal -->
                 <div class="panel-card">
                   <h3 class="section-title" style="font-size:14.5px;margin-bottom:8px">Live ESP32 Terminal</h3>
                   <div class="terminal" id="bleTerminal"></div>
                 </div>
               </div>
-            </details>
+            </div>
           </div>
         </div>
       </section>

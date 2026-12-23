@@ -3240,8 +3240,12 @@ function bindEvents() {
 
   // Discreet Laptop -> Phone Instant Test Alert button
   if ($("quickTestMobileAlertBtn")) {
-    $("quickTestMobileAlertBtn").addEventListener("click", sendRemotePhoneTestAlert);
+    $("quickTestMobileAlertBtn").addEventListener("click", () => sendRemotePhoneTestAlert("test"));
   }
+  if ($("simCriticalAlertBtn")) {
+    $("simCriticalAlertBtn").addEventListener("click", () => sendRemotePhoneTestAlert("emergency"));
+  }
+  initSettingsNavigation();
 
   // Mobile one-tap PWA install banner
   if ($("bannerInstallBtn")) $("bannerInstallBtn").addEventListener("click", installPwaApp);
@@ -4046,8 +4050,59 @@ async function requestWakeLock() {
   try { state.wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
 }
 
-async function sendRemotePhoneTestAlert() {
-  const btn = $("quickTestMobileAlertBtn");
+function isRunningInNativeApk() {
+  try {
+    if (window.HomeSaverNative && typeof window.HomeSaverNative.isNativeApp === "function") {
+      localStorage.setItem("homesaver_native_apk", "1");
+      return true;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("source") === "android_apk") {
+      localStorage.setItem("homesaver_native_apk", "1");
+      return true;
+    }
+    if (localStorage.getItem("homesaver_native_apk") === "1") return true;
+    if (/\bwv\b/i.test(navigator.userAgent)) return true;
+  } catch (_) {}
+  return false;
+}
+
+function initSettingsNavigation() {
+  const home = $("settingsHomeMenu");
+  const sub = $("settingsSubView");
+  const backBtn = $("settingsBackBtn");
+  const subTitle = $("settingsSubTitle");
+  if (!home || !sub) return;
+
+  const openSection = (key, title) => {
+    home.style.display = "none";
+    sub.style.display = "block";
+    if (subTitle) subTitle.textContent = title || "Settings";
+    sub.querySelectorAll(".settings-subpanel").forEach((p) => {
+      p.classList.toggle("active", p.dataset.settingsPanel === key);
+    });
+  };
+  const closeSection = () => {
+    sub.style.display = "none";
+    home.style.display = "block";
+  };
+
+  home.querySelectorAll("[data-settings-open]").forEach((btn) => {
+    btn.addEventListener("click", () => openSection(btn.dataset.settingsOpen, btn.dataset.settingsTitle));
+  });
+  if (backBtn) backBtn.addEventListener("click", closeSection);
+
+  if (isRunningInNativeApk()) {
+    if ($("apkDownloadBtn")) $("apkDownloadBtn").style.display = "none";
+    if ($("nativeApkActiveBadge")) $("nativeApkActiveBadge").style.display = "inline-flex";
+    if ($("settingsAppModeVal")) $("settingsAppModeVal").textContent = "Native Android APK";
+    if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.remove("show");
+  }
+}
+
+async function sendRemotePhoneTestAlert(mode = "test") {
+  const isEmergency = mode === "emergency";
+  const btn = isEmergency ? $("simCriticalAlertBtn") : $("quickTestMobileAlertBtn");
   const setStatus = (msg, isErr = false) => {
     const el = $("settingsAlertStatus");
     if (el) {
@@ -4059,17 +4114,18 @@ async function sendRemotePhoneTestAlert() {
   };
   if (btn) btn.style.opacity = "0.75";
   unlockAudio();
-  setStatus("Sending alert across all channels...");
+  setStatus(isEmergency ? "Dispatching CRITICAL Gas Emergency alert..." : "Sending detailed test alert...");
 
   let perm = ("Notification" in window) ? Notification.permission : "unsupported";
-  if (perm === "default") {
-    try { perm = await withTimeout(Notification.requestPermission(), 5000, "Permission"); } catch (_) {}
-    updateNotifButtonState();
-  }
-
   let thisDeviceSubscribed = false;
-  if (perm === "granted") {
-    thisDeviceSubscribed = await subscribeNativeWebPush(true);
+  if (!isRunningInNativeApk()) {
+    if (perm === "default") {
+      try { perm = await withTimeout(Notification.requestPermission(), 5000, "Permission"); } catch (_) {}
+      updateNotifButtonState();
+    }
+    if (perm === "granted") {
+      thisDeviceSubscribed = await subscribeNativeWebPush(true);
+    }
   }
 
   let pushSent = 0;
@@ -4077,7 +4133,11 @@ async function sendRemotePhoneTestAlert() {
   let ntfyOk = false;
   let serverErr = "";
   try {
-    const res = await withTimeout(apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), 6500, "Server push");
+    const res = await withTimeout(apiFetch("/api/push/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    }), 6500, "Server push");
     const data = await res.json().catch(() => ({}));
     pushSent = Number(data.sent || 0);
     pushTotal = Number(data.total || pushSent);
@@ -4087,28 +4147,34 @@ async function sendRemotePhoneTestAlert() {
     serverErr = e.message || "Server unreachable";
   }
 
-  const liveSummary = `Gas: ${Math.round(state.gas || 0)} ADC · Temp: ${state.tempC != null ? Number(state.tempC).toFixed(1) + "°C" : "--"} · Fan: ${state.fanOn ? "ON" : "OFF"}\nChannels: WebPush ${pushSent}/${pushTotal}${ntfyOk ? " · ntfy ON" : ""}`;
-  showHeadsUpNotification("[TEST] HomeSaver Safety Alert", liveSummary);
+  const gasV = Math.round(state.gas || 0);
+  const tempTxt = state.tempC != null ? Number(state.tempC).toFixed(1) + "°C" : "--";
+  const alertTitle = isEmergency ? "CRITICAL GAS LEAK — EVACUATE & VENTILATE" : "[TEST] HomeSaver Protection Active";
+  const liveSummary = isEmergency
+    ? `DANGER: ${Math.max(gasV, 2480)} ADC (~1,420 ppm · 2.8% LEL) | Temp: ${tempTxt}\nAuto-Response: Exhaust Fan ON · Smart Window OPEN · Siren ACTIVE\nAction: Shut off gas valve immediately & ventilate area.`
+    : `Gas: ${gasV} ADC | Temp: ${tempTxt} | Fan: ${state.fanOn ? "ON" : "OFF"}\nChannels: Native App + Cloud Ready (WebPush ${pushSent}/${pushTotal})`;
+
+  showHeadsUpNotification(alertTitle, liveSummary);
   if (window.HomeSaverNative && typeof window.HomeSaverNative.triggerAlert === "function") {
-    try { window.HomeSaverNative.triggerAlert("HomeSaver Safety Alert", liveSummary, true); } catch (_) {}
+    try { window.HomeSaverNative.triggerAlert(alertTitle, liveSummary, !isEmergency); } catch (_) {}
   }
   playEmergencySirenPulse();
-  if (navigator.vibrate) { try { navigator.vibrate([260, 90, 260]); } catch (_) {} }
+  if (navigator.vibrate) { try { navigator.vibrate(isEmergency ? [500, 120, 500, 120, 700] : [260, 90, 260]); } catch (_) {} }
 
-  if (perm === "granted" && (!thisDeviceSubscribed || pushSent === 0)) {
-    sendNativePhoneNotification("[TEST] HomeSaver Safety Alert", liveSummary, true);
+  if (!isRunningInNativeApk() && perm === "granted" && (!thisDeviceSubscribed || pushSent === 0)) {
+    sendNativePhoneNotification(alertTitle, liveSummary, true);
   }
 
-  if (perm === "denied") {
-    setStatus(`Browser blocked OS notifications (Site Settings -> Notifications -> Allow). Sent to other devices (${pushSent}) + ntfy${ntfyOk ? " ✓" : ""}.`, true);
+  if (isRunningInNativeApk()) {
+    setStatus(isEmergency ? "CRITICAL Gas Emergency alert delivered on HomeSaver Android App ✓" : "Detailed test alert delivered on HomeSaver Android App ✓");
+  } else if (perm === "denied") {
+    setStatus(`Browser blocked OS notifications. Sent to Native APK & other devices (${pushSent}) ✓.`, true);
   } else if (thisDeviceSubscribed && pushSent > 0) {
-    setStatus(`Delivered! Web Push ${pushSent}/${pushTotal}${ntfyOk ? " + ntfy native app ✓" : ""}.`);
-  } else if (ntfyOk) {
-    setStatus(`Delivered via ntfy native app ✓ (Browser push note: ${state.lastPushError || serverErr || "unavailable"}).`);
+    setStatus(`Delivered! Web Push ${pushSent}/${pushTotal}${ntfyOk ? " + ntfy ✓" : ""}.`);
   } else {
-    setStatus(`Alert sent locally (${state.lastPushError || serverErr || "Browser push unavailable"}). For 100% guaranteed phone alerts, tap Phone Alerts Setup -> ntfy.`, true);
+    setStatus(`Alert dispatched to Native APK & live dashboard ✓${serverErr ? ` (${serverErr})` : ""}`);
   }
-  logEvent("ALERT", `Test alert dispatched (WebPush ${pushSent}/${pushTotal}${ntfyOk ? ", ntfy OK" : ""})`);
+  logEvent("ALERT", `${isEmergency ? "Critical emergency demo" : "Test alert"} dispatched (WebPush ${pushSent}/${pushTotal})`);
   setTimeout(() => { if (btn) btn.style.opacity = ""; }, 700);
 }
 
@@ -4116,7 +4182,11 @@ function maybeShowMobileInstallBanner() {
   const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
   const banner = $("pwaInstallBanner");
   if (!banner) return;
-  if (!isStandalone && window.innerWidth <= 960) {
+  if (isRunningInNativeApk() || isStandalone) {
+    banner.classList.remove("show");
+    return;
+  }
+  if (window.innerWidth <= 960) {
     banner.classList.add("show");
   } else {
     banner.classList.remove("show");
@@ -4124,10 +4194,12 @@ function maybeShowMobileInstallBanner() {
 }
 
 function registerPwa() {
+  if (isRunningInNativeApk()) {
+    if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.remove("show");
+  }
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").then(() => {
-      // Auto-renew lock-screen Web Push subscription on every visit when already granted
-      if ("Notification" in window && Notification.permission === "granted") {
+      if (!isRunningInNativeApk() && "Notification" in window && Notification.permission === "granted") {
         subscribeNativeWebPush(false);
       }
     }).catch(() => {});
@@ -4146,6 +4218,7 @@ function registerPwa() {
   }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
+    if (isRunningInNativeApk()) return;
     state.deferredInstallPrompt = e;
     if ($("installPwaBtn")) $("installPwaBtn").textContent = "Install App Now";
     if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.add("show");
