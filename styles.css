@@ -2035,20 +2035,37 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
 
   .view.active { animation: mobileViewEnter 0.24s ease both; }
 
-  /* GLASSMORPHIC FLOATING MOBILE TOPBAR (Single Clean Brand Button) */
+  /* GLASSMORPHIC FLOATING MOBILE TOPBAR (Brand + Live Status Pill) */
   .topbar, .topbar.topbar-clean {
     display: flex;
     flex-direction: row;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: space-between;
     gap: 8px;
-    background: rgba(255, 255, 255, 0.72);
-    backdrop-filter: blur(18px) saturate(160%);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    border: 1px solid rgba(255, 255, 255, 0.82);
-    padding: 8px 14px;
+    background: rgba(255, 255, 255, 0.78);
+    backdrop-filter: blur(20px) saturate(170%);
+    -webkit-backdrop-filter: blur(20px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    padding: 7px 12px 7px 14px;
     border-radius: 22px;
-    box-shadow: 0 6px 20px rgba(22, 26, 32, 0.06);
+    box-shadow: 0 6px 20px rgba(22, 26, 32, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  }
+  .mobile-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(242, 246, 244, 0.9);
+    border: 1px solid rgba(214, 224, 219, 0.7);
+    font-size: 11px;
+    font-weight: 700;
+    color: #465450;
+    letter-spacing: 0.01em;
+    flex-shrink: 0;
+  }
+  .mobile-live-pill .dot.online {
+    box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
   }
   .wifi-settings-grid {
     grid-template-columns: 1fr;
@@ -2080,14 +2097,14 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
     border-radius: 999px;
   }
 
-  /* FLAGSHIP GLASSMORPHIC HERO BANNER ON MOBILE */
+  /* FLAGSHIP GLASSMORPHIC HERO BANNER ON MOBILE (Compact Above-the-Fold) */
   .hero-banner {
     flex-direction: column;
     align-items: stretch;
-    padding: 20px 18px 40px;
-    border-radius: 28px 28px 0 0;
-    gap: 14px;
-    box-shadow: 0 12px 32px rgba(28, 36, 44, 0.08);
+    padding: 16px 16px 34px;
+    border-radius: 26px 26px 0 0;
+    gap: 10px;
+    box-shadow: 0 10px 28px rgba(28, 36, 44, 0.07);
   }
   .hero-banner.compact-sub {
     padding: 16px 18px 30px;
@@ -2161,28 +2178,38 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
   #cardBuzzer    { order: 7; }
   #cardEmergency { order: 8; }
   .bento-card {
-    min-height: 144px;
-    padding: 14px 14px 12px;
+    min-height: 126px;
+    padding: 12px 13px 11px;
     border-radius: 22px;
     justify-content: flex-start;
-    gap: 5px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 16px rgba(24, 28, 34, 0.05);
-    transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    gap: 4px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 6px 18px rgba(24, 28, 34, 0.055);
+    transition: transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1), box-shadow 0.2s ease;
   }
   .bento-card.tall, .bento-card.has-art {
-    min-height: 178px;
-    padding-bottom: 72px;
+    min-height: 146px;
+    padding-bottom: 48px;
+  }
+  .bento-card.card-weather {
+    padding-bottom: 12px;
+  }
+  .bento-card.card-weather .wx-week-mini-list {
+    margin-top: 6px;
+    gap: 3px;
+  }
+  .bento-card.card-weather .wx-week-mini-row:nth-child(n+4) {
+    display: none;
   }
   .bento-card .card-art {
-    transform: scale(0.84);
+    transform: scale(0.72);
     transform-origin: bottom right;
-    right: -2px;
-    bottom: -4px;
+    right: -4px;
+    bottom: -6px;
   }
-  .bento-card:active { transform: scale(0.96); }
-  .card-label { font-size: 13px; }
-  .metric-big { font-size: 22px; }
-  .metric-sub { font-size: 11px; line-height: 1.25; }
+  .bento-card:active { transform: scale(0.965); }
+  .card-label { font-size: 12.5px; letter-spacing: -0.01em; }
+  .metric-big { font-size: 21px; letter-spacing: -0.02em; }
+  .metric-sub { font-size: 10.8px; line-height: 1.25; }
 
   .lower-grid, .ble-grid, .phone-step-grid, .history-charts-grid, .wiring-grid { grid-template-columns: 1fr; gap: 12px; }
   .stats-strip { grid-template-columns: repeat(2, 1fr); gap: 8px; }
@@ -2350,12 +2377,25 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
   color: #1f2423;
 }
 
+.voice-pill.listening {
+  border-color: rgba(240, 138, 93, 0.52);
+  box-shadow: 0 10px 30px rgba(240, 138, 93, 0.16), 0 1px 2px rgba(20, 26, 32, 0.04);
+}
+.voice-pill.speaking {
+  border-color: rgba(124, 96, 166, 0.42);
+  box-shadow: 0 10px 30px rgba(124, 96, 166, 0.14), 0 1px 2px rgba(20, 26, 32, 0.04);
+}
+.m-nav-center.voice-active .m-nav-ai-pill {
+  box-shadow: 0 0 0 5px rgba(240, 138, 93, 0.22);
+}
 @media (max-width: 760px) {
   .voice-pill {
-    top: 10px;
-    max-width: calc(100vw - 20px);
-    height: 42px;
-    padding: 0 10px 0 9px;
+    top: max(10px, env(safe-area-inset-top));
+    width: calc(100vw - 22px);
+    max-width: 420px;
+    height: 44px;
+    padding: 0 11px 0 10px;
+    background: rgba(255, 255, 255, 0.86);
   }
-  .voice-pill-text { font-size: 12.5px; }
+  .voice-pill-text { font-size: 12.8px; }
 }

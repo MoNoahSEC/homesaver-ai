@@ -1631,7 +1631,7 @@ function updateUI() {
 
   if ($("topbarLiveDot")) $("topbarLiveDot").className = "dot" + (live ? " online" : "");
   if ($("topbarLiveLabel")) {
-    $("topbarLiveLabel").textContent = state.bleConnected ? "BLE Live" : state.usbConnected ? "USB Live" : state.simEnabled ? "Demo Active" : "Hub & Settings";
+    $("topbarLiveLabel").textContent = state.bleConnected ? "BLE Live" : state.usbConnected ? "USB Live" : state.remoteSynced ? "Wi-Fi Live" : state.simEnabled ? "Demo" : "Standby";
   }
 
   $("heroBanner").classList.toggle("alert-mode", live && (state.alarm || state.emergency));
@@ -2884,6 +2884,9 @@ function interruptAiAndListen() {
   startListeningCycle();
 }
 
+const IS_MOBILE_DEVICE = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+function vibrateSoft(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {} }
+
 function startVoiceVisualizerLoop() {
   if (callState.rafId) return;
   const tick = () => {
@@ -2893,17 +2896,23 @@ function startVoiceVisualizerLoop() {
     }
     let level = 0;
     const micRms = computeAnalyserRms(callState.micAnalyser);
+    callState.speechPulse = Math.max(0, (callState.speechPulse || 0) * 0.88);
     if (callState.phase === "LISTENING") {
-      level = Math.min(1, micRms * 5.2);
+      if (callState.micAnalyser) {
+        level = Math.min(1, micRms * 5.2);
+      } else {
+        const t = performance.now() * 0.0045;
+        level = Math.min(1, 0.14 + 0.12 * Math.abs(Math.sin(t)) + (callState.speechPulse || 0));
+      }
     } else if (callState.phase === "SPEAKING") {
       const ttsRms = computeAnalyserRms(callState.ttsAnalyser);
       if (ttsRms > 0.002) {
         level = Math.min(1, ttsRms * 4.6);
       } else {
         const t = performance.now() * 0.006;
-        level = 0.25 + 0.35 * Math.abs(Math.sin(t)) + 0.18 * Math.abs(Math.sin(t * 2.3));
+        level = 0.28 + 0.36 * Math.abs(Math.sin(t)) + 0.18 * Math.abs(Math.sin(t * 2.3));
       }
-      // Real-time Barge-In: if user starts speaking over the AI, immediately silence AI & listen
+      // Real-time Barge-In on desktop mic analyser
       if (callState.micAnalyser && (performance.now() - callState.speakStartedAt) > 450) {
         if (micRms > 0.095) {
           callState.bargeHits += 1;
@@ -2915,7 +2924,7 @@ function startVoiceVisualizerLoop() {
         }
       }
     } else if (callState.phase === "THINKING") {
-      level = 0.16 + 0.14 * Math.abs(Math.sin(performance.now() * 0.004));
+      level = 0.18 + 0.14 * Math.abs(Math.sin(performance.now() * 0.0045));
     }
     callState.smoothLevel = callState.smoothLevel * 0.72 + level * 0.28;
     const pill = $("voicePill");
@@ -2976,23 +2985,32 @@ async function speakHuman(text, onDone) {
       const blob = await res.blob();
       if (gen !== callState.speakGen) return;
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
+      // Reuse pre-unlocked Audio element on mobile so Android/iOS never blocks Neural TTS playback
+      const audio = callState.sharedAudio || (callState.sharedAudio = new Audio());
+      audio.pause();
+      audio.src = url;
+      audio.currentTime = 0;
       callState.currentAudio = audio;
       callState.currentAudioUrl = url;
-      try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!callState.audioCtx && Ctx) callState.audioCtx = new Ctx();
-        if (callState.audioCtx) {
-          if (callState.audioCtx.state === "suspended") await callState.audioCtx.resume().catch(() => {});
-          const src = callState.audioCtx.createMediaElementSource(audio);
-          const an = callState.audioCtx.createAnalyser();
-          an.fftSize = 256;
-          an.smoothingTimeConstant = 0.72;
-          src.connect(an);
-          an.connect(callState.audioCtx.destination);
-          callState.ttsAnalyser = an;
-        }
-      } catch (_) {}
+      if (!IS_MOBILE_DEVICE) {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!callState.audioCtx && Ctx) callState.audioCtx = new Ctx();
+          if (callState.audioCtx) {
+            if (callState.audioCtx.state === "suspended") await callState.audioCtx.resume().catch(() => {});
+            if (!callState.sharedMediaSrc) {
+              callState.sharedMediaSrc = callState.audioCtx.createMediaElementSource(audio);
+              const an = callState.audioCtx.createAnalyser();
+              an.fftSize = 256;
+              an.smoothingTimeConstant = 0.72;
+              callState.sharedMediaSrc.connect(an);
+              an.connect(callState.audioCtx.destination);
+              callState.sharedTtsAnalyser = an;
+            }
+            callState.ttsAnalyser = callState.sharedTtsAnalyser;
+          }
+        } catch (_) {}
+      }
       audio.onended = doneOnce;
       audio.onerror = () => speakWithBrowserFallback(text, gen, doneOnce);
       callState.ttsWatchdog = setTimeout(doneOnce, Math.max(6000, Math.min(36000, text.length * 100 + 4000)));
@@ -3019,10 +3037,14 @@ function startListeningCycle() {
   rec.lang = callState.lang;
   rec.continuous = false;
   rec.interimResults = true;
+  rec.maxAlternatives = 1;
   callState.recognition = rec;
 
   let finalTranscript = "";
+  let latestInterim = "";
   let handled = false;
+  let silenceCommitTimer = null;
+  const clearSilence = () => { if (silenceCommitTimer) { clearTimeout(silenceCommitTimer); silenceCommitTimer = null; } };
 
   rec.onstart = () => setCallPhase("LISTENING", "Listening...");
   rec.onresult = (ev) => {
@@ -3031,28 +3053,40 @@ function startListeningCycle() {
       if (ev.results[i].isFinal) finalTranscript += ev.results[i][0].transcript;
       else interim += ev.results[i][0].transcript;
     }
-    const preview = (finalTranscript || interim).trim();
+    latestInterim = interim.trim();
+    const preview = (finalTranscript || latestInterim).trim();
     if (preview) {
+      callState.speechPulse = 0.65;
       if ($("callTranscript")) $("callTranscript").textContent = `You: ${preview}`;
       setVoicePillText(preview);
+      // Snappy mobile silence commit: finalize 1.15s after user pauses speaking
+      clearSilence();
+      if (IS_MOBILE_DEVICE) {
+        silenceCommitTimer = setTimeout(() => { try { rec.stop(); } catch (_) {} }, 1150);
+      }
     }
   };
   rec.onerror = (ev) => {
+    clearSilence();
     if (!callState.active) return;
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
       setCallPhase("IDLE", "Microphone blocked");
       setVoicePillText("Allow microphone permission in browser to talk.");
       stopVoiceCall(true);
+    } else if (ev.error === "no-speech" || ev.error === "aborted" || ev.error === "network") {
+      callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 450);
     }
   };
   rec.onend = async () => {
+    clearSilence();
     if (!callState.active || handled) return;
-    const spoken = finalTranscript.trim();
+    const spoken = (finalTranscript || latestInterim).trim();
     if (spoken) {
       handled = true;
+      vibrateSoft(10);
       await handleVoiceTurn(spoken);
     } else if (callState.active && callState.phase === "LISTENING") {
-      callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 300);
+      callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 360);
     }
   };
   try { rec.start(); } catch (_) {}
@@ -3065,6 +3099,7 @@ async function handleVoiceTurn(spokenText) {
   setVoicePillText(spokenText);
   const res = await queryCopilot(spokenText, true);
   if (!res) { if (callState.active) startListeningCycle(); return; }
+  vibrateSoft(12);
   if ($("callTranscript")) $("callTranscript").textContent = `HomeSaver AI: ${res.reply}`;
   setVoicePillText(res.reply);
   speakHuman(res.reply, () => {
@@ -3079,13 +3114,30 @@ function updateVoicePillLangUI() {
   if (btn) btn.textContent = callState.lang.startsWith("ar") ? "AR" : "EN";
 }
 
+function unlockMobileVoiceAudio() {
+  try {
+    if (!callState.sharedAudio) callState.sharedAudio = new Audio();
+    const a = callState.sharedAudio;
+    // Synchronously unlock Audio playback inside the user's tap gesture for Android/iOS
+    a.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+    a.volume = 0.01;
+    const p = a.play();
+    if (p && p.then) p.then(() => { a.pause(); a.volume = 1; }).catch(() => { a.volume = 1; });
+    else { a.pause(); a.volume = 1; }
+  } catch (_) {}
+}
+
 function openVoicePill() {
   closeAiWindow();
+  unlockMobileVoiceAudio();
+  vibrateSoft(14);
   const pill = $("voicePill");
   if (!pill) return;
   callState.pillOpen = true;
   pill.classList.add("open");
   pill.setAttribute("aria-hidden", "false");
+  const centerBtn = document.querySelector(".m-nav-center");
+  if (centerBtn) centerBtn.classList.add("voice-active");
   updateVoicePillLangUI();
   setVoicePillText(callState.lang.startsWith("ar") ? "اتكلم دلوقتي... سامعك" : "Speak naturally... I'm listening");
   startVoiceCall();
@@ -3098,6 +3150,8 @@ function closeVoicePill() {
     pill.classList.remove("open", "listening", "thinking", "speaking");
     pill.setAttribute("aria-hidden", "true");
   }
+  const centerBtn = document.querySelector(".m-nav-center");
+  if (centerBtn) centerBtn.classList.remove("voice-active");
   stopVoiceCall(false);
 }
 
@@ -3111,9 +3165,12 @@ function startVoiceCall() {
   if ($("callStartBtn")) $("callStartBtn").style.display = "none";
   if ($("callEndBtn")) $("callEndBtn").style.display = "inline-flex";
   if ($("callTranscript")) $("callTranscript").textContent = "Listening — speak naturally in Arabic or English.";
-  ensureMicAudioAnalyser().then(() => {
-    if (callState.active) startVoiceVisualizerLoop();
-  });
+  // On mobile, let SpeechRecognition own the hardware mic exclusively (prevents Android mic contention)
+  if (!IS_MOBILE_DEVICE) {
+    ensureMicAudioAnalyser().then(() => {
+      if (callState.active) startVoiceVisualizerLoop();
+    });
+  }
   startVoiceVisualizerLoop();
   startListeningCycle();
 }
