@@ -4089,6 +4089,9 @@ async function sendRemotePhoneTestAlert() {
 
   const liveSummary = `Gas: ${Math.round(state.gas || 0)} ADC · Temp: ${state.tempC != null ? Number(state.tempC).toFixed(1) + "°C" : "--"} · Fan: ${state.fanOn ? "ON" : "OFF"}\nChannels: WebPush ${pushSent}/${pushTotal}${ntfyOk ? " · ntfy ON" : ""}`;
   showHeadsUpNotification("[TEST] HomeSaver Safety Alert", liveSummary);
+  if (window.HomeSaverNative && typeof window.HomeSaverNative.triggerAlert === "function") {
+    try { window.HomeSaverNative.triggerAlert("HomeSaver Safety Alert", liveSummary, true); } catch (_) {}
+  }
   playEmergencySirenPulse();
   if (navigator.vibrate) { try { navigator.vibrate([260, 90, 260]); } catch (_) {} }
 

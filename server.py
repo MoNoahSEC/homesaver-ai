@@ -491,7 +491,29 @@ def trigger_server_ntfy_async(title: str, message: str, priority: str = "5") -> 
     return True
 
 
+ANDROID_ALERT_LOCK = threading.Lock()
+ANDROID_ALERT_SEQ = 0
+ANDROID_ALERT_QUEUE = []
+
+
+def enqueue_android_alert(title: str, body: str, urgent: bool = True, is_test: bool = False):
+    global ANDROID_ALERT_SEQ
+    with ANDROID_ALERT_LOCK:
+        ANDROID_ALERT_SEQ += 1
+        ANDROID_ALERT_QUEUE.append({
+            "id": ANDROID_ALERT_SEQ,
+            "title": str(title or "HomeSaver Safety Alert")[:140],
+            "body": str(body or "")[:320],
+            "urgent": bool(urgent),
+            "isTest": bool(is_test),
+            "ts": int(time.time()),
+        })
+        if len(ANDROID_ALERT_QUEUE) > 25:
+            del ANDROID_ALERT_QUEUE[:-25]
+
+
 def trigger_native_web_push_async(title: str, message: str, urgent: bool = True, url: str = "/"):
+    enqueue_android_alert(title, message, urgent=urgent, is_test=("[TEST]" in str(title)))
     threading.Thread(
         target=webpush_native.broadcast_web_push,
         args=(title, message, urgent, url),
@@ -2161,6 +2183,17 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 })
                 return
 
+            if path == "/api/android/alerts":
+                try:
+                    since_id = int((qs.get("since") or ["0"])[0])
+                except Exception:
+                    since_id = 0
+                with ANDROID_ALERT_LOCK:
+                    latest_id = ANDROID_ALERT_SEQ
+                    items = [a for a in ANDROID_ALERT_QUEUE if a["id"] > since_id]
+                self._send_json({"ok": True, "latestId": latest_id, "alerts": items})
+                return
+
             if path == "/api/serial/status":
                 self._send_json(ESP_BRIDGE.get_status() if ESP_BRIDGE else {"available": False, "connected": False})
                 return
@@ -2430,6 +2463,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             win_txt = "OPEN" if tel.get("window") else "CLOSED"
             rich_title = "[TEST] HomeSaver Safety Alert"
             rich_body = f"Gas: {gas_v} ADC · Temp: {temp_txt} · Fan: {fan_txt} · Window: {win_txt}\nAll live safety alert channels are active."
+            enqueue_android_alert(rich_title, rich_body, urgent=True, is_test=True)
             ws_broadcast({"type": "test_alert", "title": rich_title, "body": rich_body, "ts": time.time()})
             sent, total = webpush_native.broadcast_web_push(rich_title, rich_body, True)
             diag = webpush_native.get_last_push_diagnostic()

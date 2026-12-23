@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HomeSaver" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:statusBarColor">#F6F8F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F6F8F7</item>
+    </style>
+</resources>
