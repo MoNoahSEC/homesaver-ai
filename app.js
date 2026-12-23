@@ -2017,8 +2017,17 @@ function drawHeroWave() {
     else ctx.lineTo(x, y);
   });
 
-  ctx.strokeStyle = state.alarm && isLiveSource() ? "#d64c44" : "#2e2930";
-  ctx.lineWidth = 1.65;
+  const bannerEl = $("heroBanner");
+  const isDarkBanner = bannerEl && (
+    bannerEl.classList.contains("weather-night") ||
+    bannerEl.classList.contains("weather-night-cloudy") ||
+    bannerEl.classList.contains("weather-night-rainy") ||
+    bannerEl.classList.contains("weather-stormy")
+  );
+  ctx.strokeStyle = state.alarm && isLiveSource()
+    ? (isDarkBanner ? "#ff6b62" : "#d64c44")
+    : (isDarkBanner ? "rgba(232, 240, 255, 0.88)" : "#2e2930");
+  ctx.lineWidth = isDarkBanner ? 1.85 : 1.65;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.stroke();
@@ -2028,7 +2037,7 @@ function drawHeroWave() {
   const tipY = isLiveSource() ? (h - botPad) - (Math.min(lastVal, maxVal) / maxVal) * usableH : anchorY;
   ctx.beginPath();
   ctx.arc(w - 4, tipY, 3.8, 0, Math.PI * 2);
-  ctx.fillStyle = state.alarm && isLiveSource() ? "#d64c44" : "#f08a5d";
+  ctx.fillStyle = state.alarm && isLiveSource() ? (isDarkBanner ? "#ff6b62" : "#d64c44") : "#f08a5d";
   ctx.fill();
 }
 

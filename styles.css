@@ -10,14 +10,14 @@
   --hero-start: #d3dfdb;
   --hero-end: #e6eeeb;
 
-  /* Exact Mindnest Pastel Bento Palette */
-  --card-blue: #b4bdd2;
-  --card-peach: #e5ac8c;
-  --card-olive: #b7af9b;
-  --card-teal: #99b8b4;
-  --card-lavender: #c4bbc7;
-  --card-gold: #cdc8a6;
-  --card-sand: #c8b6a6;
+  /* Refined High-Contrast Mindnest Pastel Bento Palette */
+  --card-blue: #8595b8;
+  --card-peach: #d6835e;
+  --card-olive: #8f8771;
+  --card-teal: #64958e;
+  --card-lavender: #9a8ca3;
+  --card-gold: #9d966b;
+  --card-sand: #a38b76;
 
   --danger: #d64c44;
   --safe: #2d7d53;
@@ -845,13 +845,63 @@ body {
   color: #1f2428;
 }
 .hero-weather-strip:hover .wx-item { opacity: 0.82; }
-.hero-banner.weather-night .wx-item { color: #c7d4ee; }
-.hero-banner.weather-night .wx-item-main { color: #ffffff; }
+.hero-banner.weather-overcast .wx-item { color: #1b222c; }
+.hero-banner.weather-overcast .wx-item-main { color: #0d121a; }
+.hero-banner.weather-night .wx-item,
+.hero-banner.weather-night-cloudy .wx-item,
+.hero-banner.weather-night-rainy .wx-item,
+.hero-banner.weather-stormy .wx-item {
+  color: #e1e9fb;
+}
+.hero-banner.weather-night .wx-item-main,
+.hero-banner.weather-night-cloudy .wx-item-main,
+.hero-banner.weather-night-rainy .wx-item-main,
+.hero-banner.weather-stormy .wx-item-main {
+  color: #ffffff;
+}
+.hero-banner.weather-night .wx-cond-tag,
+.hero-banner.weather-night-cloudy .wx-cond-tag,
+.hero-banner.weather-night-rainy .wx-cond-tag,
+.hero-banner.weather-stormy .wx-cond-tag {
+  color: #dce6f9;
+  opacity: 0.92;
+}
+.hero-banner.weather-night .wx-ico,
+.hero-banner.weather-night-cloudy .wx-ico,
+.hero-banner.weather-night-rainy .wx-ico,
+.hero-banner.weather-stormy .wx-ico {
+  color: #eef3ff;
+  opacity: 0.94;
+}
+.hero-banner.weather-night .wx-item:not(:last-child)::after,
+.hero-banner.weather-night-cloudy .wx-item:not(:last-child)::after,
+.hero-banner.weather-night-rainy .wx-item:not(:last-child)::after,
+.hero-banner.weather-stormy .wx-item:not(:last-child)::after {
+  opacity: 0.55;
+}
+.hero-banner.weather-night .hero-spiral-svg,
+.hero-banner.weather-night-cloudy .hero-spiral-svg,
+.hero-banner.weather-night-rainy .hero-spiral-svg,
+.hero-banner.weather-stormy .hero-spiral-svg {
+  color: rgba(232, 240, 255, 0.85);
+}
+.hero-banner.weather-night .hero-wave-readout,
+.hero-banner.weather-night-cloudy .hero-wave-readout,
+.hero-banner.weather-night-rainy .hero-wave-readout,
+.hero-banner.weather-stormy .hero-wave-readout {
+  color: #ffffff;
+}
+.hero-banner.weather-night .hero-wave-mini,
+.hero-banner.weather-night-cloudy .hero-wave-mini,
+.hero-banner.weather-night-rainy .hero-wave-mini,
+.hero-banner.weather-stormy .hero-wave-mini {
+  color: #d6e1f7;
+}
 .wx-ico {
   width: 13.5px;
   height: 13.5px;
   flex-shrink: 0;
-  opacity: 0.72;
+  opacity: 0.82;
 }
 
 /* Outdoor Weather Bento Card — Lifted Header + Stacked 7-Day Weekly Temperatures */
@@ -871,7 +921,8 @@ body {
 .bento-card.card-weather.wx-theme-night .wx-card-now,
 .bento-card.card-weather.wx-theme-night .wx-week-mini-row { color: #eef3ff; }
 .bento-card.card-weather.wx-theme-night .wx-card-cond,
-.bento-card.card-weather.wx-theme-night .wx-week-mini-lo { color: #b9c7e4; }
+.bento-card.card-weather.wx-theme-night .wx-week-mini-lo { color: #d5e1fa; opacity: 0.92; }
+.bento-card.card-weather.wx-theme-night .wx-week-mini-day { opacity: 0.92; }
 .wx-card-top { align-items: flex-start; }
 .wx-card-now {
   display: flex;
@@ -1221,11 +1272,14 @@ body {
 
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; position: relative; z-index: 2; }
 .card-label { font-size: 14.5px; font-weight: 700; line-height: 1.25; }
-.card-chevron { font-size: 16px; font-weight: 600; opacity: 0.85; }
+.card-chevron { font-size: 16px; font-weight: 600; opacity: 0.9; }
 .card-metric { position: relative; z-index: 2; margin-top: 2px; }
-.bento-card:not(.card-outline) .card-metric { text-shadow: 0 1px 2px rgba(24, 20, 28, 0.14); }
+.bento-card:not(.card-outline):not(.card-weather) .card-head,
+.bento-card:not(.card-outline):not(.card-weather) .card-metric {
+  text-shadow: 0 1px 3px rgba(24, 20, 28, 0.22);
+}
 .metric-big { font-size: 25px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
-.metric-sub { font-size: 11.5px; opacity: 0.95; margin-top: 3px; font-weight: 500; }
+.metric-sub { font-size: 11.5px; opacity: 0.98; margin-top: 3px; font-weight: 600; }
 .card-outline .metric-sub { color: var(--text-muted); }
 .card-art { position: absolute; right: -4px; bottom: -6px; pointer-events: none; z-index: 1; transform-origin: bottom right; }
 .plus-circle { width: 30px; height: 30px; border-radius: 10px; border: 1.5px solid var(--text-dark); display: grid; place-items: center; font-weight: 700; font-size: 16px; }
