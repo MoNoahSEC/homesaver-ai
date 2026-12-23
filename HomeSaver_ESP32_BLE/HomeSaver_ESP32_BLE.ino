@@ -443,6 +443,8 @@ void processCommand(const char* rawCmd) {
     char wbuf[240];
     strncpy(wbuf, rawCmd + 5, sizeof(wbuf) - 1);
     wbuf[sizeof(wbuf) - 1] = '\0';
+    int wlen = (int)strlen(wbuf);
+    while (wlen > 0 && (wbuf[wlen - 1] == '\r' || wbuf[wlen - 1] == '\n' || wbuf[wlen - 1] == ' ')) wbuf[--wlen] = '\0';
     char* p1 = strchr(wbuf, '|');
     if (p1) {
       *p1 = '\0';
@@ -455,6 +457,7 @@ void processCommand(const char* rawCmd) {
       }
       saveWifiConfig();
       WiFi.disconnect(true);
+      delay(50);
       connectWifiIfConfigured();
       Serial.printf("[WIFI] Saved SSID=%s Cloud=%s\n", wifiSsid, cloudUrl);
     }
@@ -733,9 +736,15 @@ void setup() {
 void syncTelemetryToCloud(const char* jsonPayload) {
   if (wifiSsid[0] == '\0' || cloudUrl[0] == '\0') return;
   unsigned long now = millis();
+  static bool wifiLoggedConnected = false;
   if (WiFi.status() != WL_CONNECTED) {
+    wifiLoggedConnected = false;
     if (now - lastWifiAttemptMs >= WIFI_RETRY_MS) connectWifiIfConfigured();
     return;
+  }
+  if (!wifiLoggedConnected) {
+    wifiLoggedConnected = true;
+    Serial.printf("[WIFI] Connected! IP=%s -> %s\n", WiFi.localIP().toString().c_str(), cloudUrl);
   }
   if (now - lastCloudSyncMs < CLOUD_SYNC_MS) return;
   lastCloudSyncMs = now;
@@ -743,8 +752,10 @@ void syncTelemetryToCloud(const char* jsonPayload) {
   esp_task_wdt_reset();
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(5);
   HTTPClient http;
-  http.setTimeout(2500);
+  http.setTimeout(5000);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (http.begin(client, cloudUrl)) {
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-ESP-Key", ESP_DEVICE_KEY);
@@ -769,6 +780,8 @@ void syncTelemetryToCloud(const char* jsonPayload) {
           }
         }
       }
+    } else {
+      Serial.printf("[CLOUD] POST %s failed: HTTP %d\n", cloudUrl, code);
     }
     http.end();
   }

@@ -3263,9 +3263,10 @@ function bindEvents() {
     });
   }
   if ($("wifiCloudUrlInput")) {
-    const defaultUrl = `${window.location.origin}/api/esp/telemetry`;
-    const savedUrl = localStorage.getItem("homesaver_wifi_url");
-    $("wifiCloudUrlInput").value = savedUrl || defaultUrl;
+    const isLocal = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+    const savedUrl = localStorage.getItem("homesaver_wifi_url") || "";
+    const usableSaved = savedUrl && !/localhost|127\.0\.0\.1/i.test(savedUrl) ? savedUrl : "";
+    $("wifiCloudUrlInput").value = usableSaved || (isLocal ? "" : `${window.location.origin}/api/esp/telemetry`);
   }
   if ($("wifiSsidInput")) {
     const savedSsid = localStorage.getItem("homesaver_wifi_ssid");
@@ -3275,11 +3276,22 @@ function bindEvents() {
     $("wifiSaveBtn").addEventListener("click", async () => {
       const ssid = ($("wifiSsidInput")?.value || "").trim();
       const pass = ($("wifiPassInput")?.value || "");
-      const url = ($("wifiCloudUrlInput")?.value || `${window.location.origin}/api/esp/telemetry`).trim();
+      let url = ($("wifiCloudUrlInput")?.value || "").trim();
       const hint = $("wifiSaveHint");
       if (!ssid) {
         if (hint) hint.textContent = "Please enter your 2.4 GHz Wi-Fi network name (SSID) first.";
         return;
+      }
+      if (!url) {
+        url = `${window.location.origin}/api/esp/telemetry`;
+      }
+      if (/localhost|127\.0\.0\.1/i.test(url)) {
+        if (hint) hint.textContent = "ESP32 cannot reach localhost! Enter your Railway Cloud URL ending in /api/esp/telemetry (or open Settings directly on Railway).";
+        return;
+      }
+      if (!url.endsWith("/api/esp/telemetry")) {
+        url = url.replace(/\/+$/, "") + "/api/esp/telemetry";
+        if ($("wifiCloudUrlInput")) $("wifiCloudUrlInput").value = url;
       }
       try {
         localStorage.setItem("homesaver_wifi_ssid", ssid);
@@ -3290,7 +3302,7 @@ function bindEvents() {
         return;
       }
       await sendCommand(`WIFI:${ssid}|${pass}|${url}`);
-      if (hint) hint.textContent = `Wi-Fi "${ssid}" saved to ESP32! Wait ~5 seconds, then unplug USB and power ESP32 from any Power Bank.`;
+      if (hint) hint.textContent = `Wi-Fi "${ssid}" sent to ESP32 -> ${url}. Wait ~5 seconds, then unplug USB and power ESP32 from any Power Bank.`;
     });
   }
   $("closeAiWindowBtn").addEventListener("click", closeAiWindow);

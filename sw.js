@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v24";
+const CACHE_NAME = "homesaver-pwa-v25";
 const ASSETS = [
   "/",
   "/index.html",

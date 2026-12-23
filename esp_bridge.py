@@ -102,9 +102,11 @@ class ESP32AutoBridge:
             }
 
     def send_command(self, cmd: str) -> bool:
-        clean = (cmd or "").strip().upper()
-        if not clean:
+        raw = (cmd or "").strip()
+        if not raw:
             return False
+        # Preserve exact case for WIFI:<ssid>|<pass>|<cloudUrl> provisioning commands
+        clean = ("WIFI:" + raw[5:]) if raw[:5].upper() == "WIFI:" else raw.upper()
         with self._lock:
             if not self._ser or not self._connected:
                 return False
