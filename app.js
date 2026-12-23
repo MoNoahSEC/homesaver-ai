@@ -109,7 +109,7 @@ const callState = {
   active: false,
   pillOpen: false,
   phase: "IDLE",
-  lang: "ar-EG",
+  lang: "en-US",
   ttsEnabled: true,
   recognition: null,
   restartTimer: null,
@@ -170,6 +170,34 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function stripArabicText(v) {
+  return String(v ?? "")
+    .replace(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+function getEmergencyNumber() {
+  try {
+    const raw = String(localStorage.getItem("hs_emergency_number") || "112").replace(/[^\d+*#]/g, "").slice(0, 20);
+    return raw || "112";
+  } catch (_) {
+    return "112";
+  }
+}
+
+function syncEmergencyNumberUI() {
+  const num = getEmergencyNumber();
+  if ($("emergCallBtn")) $("emergCallBtn").href = `tel:${num}`;
+  if ($("emergCallBtnLabel")) $("emergCallBtnLabel").textContent = `Call Emergency (${num})`;
+  if ($("fusionCallBtn")) $("fusionCallBtn").href = `tel:${num}`;
+  if ($("fusionCallBtnLabel")) $("fusionCallBtnLabel").textContent = `Call ${num}`;
+  if ($("testEmergCallLink")) $("testEmergCallLink").href = `tel:${num}`;
+  if ($("emergNumberInput") && document.activeElement !== $("emergNumberInput")) {
+    $("emergNumberInput").value = num;
+  }
 }
 
 function logEvent(tag, msg) {
@@ -317,6 +345,7 @@ function triggerStrongPhoneAlert(isTest = false) {
   if (isTest || now > state.alertDismissedUntil) {
     const ov = $("emergencyAlertOverlay");
     if (ov) {
+      syncEmergencyNumberUI();
       const titleEl = ov.querySelector(".emergency-title");
       if (titleEl) titleEl.textContent = isHeatOnly ? "HIGH HEAT / FIRE ALERT" : "GAS LEAK ALERT";
       $("emergGasVal").textContent = isHeatOnly ? `${Number(state.tempC).toFixed(1)}°C` : `${adcVal} ADC`;
@@ -1979,6 +2008,7 @@ function updateSmartFusionUI(live) {
 
   if (!live) {
     card.classList.remove("alert-fusion");
+    if ($("fusionCallBtn")) $("fusionCallBtn").style.display = "none";
     setDiagBadge("fusionModeBadge", "Standby", "offline");
     summaryEl.textContent = "Connect ESP32 to activate real-time Gas + Climate + Light safety fusion.";
     if (gasChip) gasChip.textContent = "Offline";
@@ -2012,6 +2042,7 @@ function updateSmartFusionUI(live) {
     card.classList.add("alert-fusion");
     setDiagBadge("fusionModeBadge", "Critical Fusion Alert", "fault");
     summaryEl.textContent = "Multi-sensor emergency active: exhaust fan ON, window shutter OPEN (90°), buzzer + phone push triggered.";
+    if ($("fusionCallBtn")) { syncEmergencyNumberUI(); $("fusionCallBtn").style.display = "inline-flex"; }
     if (actionBtn) { actionBtn.textContent = "Clear Alert"; actionBtn.dataset.fusionCmd = "EMERGENCY:OFF"; }
   } else if (state.alarm || highHeat) {
     card.classList.add("alert-fusion");
@@ -2019,14 +2050,17 @@ function updateSmartFusionUI(live) {
     summaryEl.textContent = highHeat
       ? `High temperature (${Number(state.tempC).toFixed(1)}°C) detected — auto-ventilation and lock-screen alerts active.`
       : `Elevated gas (${Math.round(state.gas)} ADC${isNight ? " during Night Guard" : ""}) — ventilating room automatically.`;
+    if ($("fusionCallBtn")) { syncEmergencyNumberUI(); $("fusionCallBtn").style.display = "inline-flex"; }
     if (actionBtn) { actionBtn.textContent = "Mute 30s"; actionBtn.dataset.fusionCmd = "BUZZER:MUTE"; }
   } else if (state.fault) {
     card.classList.add("alert-fusion");
+    if ($("fusionCallBtn")) $("fusionCallBtn").style.display = "none";
     setDiagBadge("fusionModeBadge", "Equipment Fault", "fault");
     summaryEl.textContent = `Sensor hardware fault detected (MQ: ${state.gasHealth}, DHT11: ${state.dhtHealth}) — inspect wiring in Hub Diagnostics.`;
     if (actionBtn) { actionBtn.textContent = "Diagnostics"; actionBtn.dataset.fusionCmd = "OPEN_HUB"; }
   } else if (state.preAlarm) {
     card.classList.remove("alert-fusion");
+    if ($("fusionCallBtn")) $("fusionCallBtn").style.display = "none";
     setDiagBadge("fusionModeBadge", "Predictive Pre-Alarm", "warn");
     summaryEl.textContent = `Rapid gas rise (+${state.slope.toFixed(1)} ADC/s) detected — ESP32 proactively opened window and started fan before threshold breach.`;
     if (actionBtn) { actionBtn.textContent = "Ventilate Now"; actionBtn.dataset.fusionCmd = "VENTILATE"; }
@@ -2806,35 +2840,20 @@ function formatAiMessageHtml(rawText) {
     .join("");
 }
 
-function humanizeActionLabel(act, serverLabels, isAr) {
+function humanizeActionLabel(act, serverLabels) {
   if (serverLabels && typeof serverLabels === "object" && serverLabels[act]) {
-    return serverLabels[act];
+    const clean = stripArabicText(serverLabels[act]);
+    if (clean) return clean;
   }
   const a = String(act || "");
   if (a.startsWith("SERVO:")) {
     const deg = a.split(":")[1];
-    return isAr ? `تحريك الشباك ${deg}°` : `Window to ${deg}°`;
+    return `Window to ${deg}°`;
   }
   if (a.startsWith("THRESH:")) {
     const val = a.split(":")[1];
-    return isAr ? `حد الغاز ${val} ADC` : `Threshold ${val} ADC`;
+    return `Threshold ${val} ADC`;
   }
-  const arMap = {
-    "FAN:ON": "تشغيل المروحة", "FAN:OFF": "إيقاف المروحة", "FAN:AUTO": "المروحة أوتو", "TEST_FAN": "اختبار المروحة",
-    "WINDOW:OPEN": "فتح الشباك", "WINDOW:CLOSE": "قفل الشباك", "WINDOW:AUTO": "الشباك أوتو", "TEST_SERVO": "اختبار الشباك",
-    "BUZZER:ON": "تشغيل البزر", "BUZZER:OFF": "إيقاف البزر", "BUZZER:MUTE": "كتم البزر 30 ث", "TEST_BUZZER": "اختبار البزر",
-    "HARDWARE_TEST": "اختبار الأجهزة", "EMERGENCY:ON": "وضع الطوارئ", "EMERGENCY:OFF": "إلغاء الطوارئ",
-    "ACK_ALARM": "تأكيد الإنذار", "CALIBRATE": "معايرة الحساس", "RESET": "إعادة ضبط",
-    "RELAY:FLIP": "عكس الريلاي", "RELAY:LOW": "ريلاي Low", "RELAY:HIGH": "ريلاي High",
-    "SIM_GAS_LEAK": "محاكاة تسريب", "UI:EXPORT_CSV": "تصدير CSV", "UI:PRINT_REPORT": "طباعة التقرير",
-    "UI:OPEN_LOGS": "صفحة السجلات", "UI:OPEN_HUB": "لوحة التحكم", "UI:OPEN_WEATHER": "الطقس الأسبوعي",
-    "UI:OPEN_HOME": "الرئيسية", "UI:OPEN_SETTINGS": "الإعدادات", "UI:OPEN_PHONE": "ربط الموبايل",
-    "UI:TEST_PHONE_ALERT": "تنبيه تجريبي", "UI:LANG_AR": "الصوت عربي", "UI:LANG_EN": "الصوت إنجليزي",
-    "UI:APP_SCENES": "الأوضاع الذكية", "UI:APP_SERVO": "الشباك الدقيق", "UI:APP_TIMER": "المؤقت الذكي",
-    "UI:APP_CALC": "الآلة الحاسبة", "UI:APP_UNIT": "محول الوحدات", "UI:APP_CHECKLIST": "قائمة الأمان",
-    "UI:APP_NOTES": "الملاحظات", "UI:APP_BREATHE": "تمرين التنفس",
-    "UI:APP_CONTROLS": "التحكم الكامل", "UI:APP_LEARN": "التعلّم والنصايح",
-  };
   const enMap = {
     "FAN:ON": "Fan ON", "FAN:OFF": "Fan OFF", "FAN:AUTO": "Fan AUTO", "TEST_FAN": "Test fan",
     "WINDOW:OPEN": "Window OPEN", "WINDOW:CLOSE": "Window CLOSED", "WINDOW:AUTO": "Window AUTO", "TEST_SERVO": "Test window",
@@ -2845,13 +2864,13 @@ function humanizeActionLabel(act, serverLabels, isAr) {
     "SIM_GAS_LEAK": "Demo gas leak", "UI:EXPORT_CSV": "Export CSV", "UI:PRINT_REPORT": "Print report",
     "UI:OPEN_LOGS": "Open Logs", "UI:OPEN_HUB": "Open Hub", "UI:OPEN_WEATHER": "Open Weather",
     "UI:OPEN_HOME": "Open Home", "UI:OPEN_SETTINGS": "Open Settings", "UI:OPEN_PHONE": "Phone Link",
-    "UI:TEST_PHONE_ALERT": "Test phone alert", "UI:LANG_AR": "Voice AR", "UI:LANG_EN": "Voice EN",
+    "UI:TEST_PHONE_ALERT": "Test phone alert", "UI:LANG_EN": "Voice EN",
     "UI:APP_SCENES": "Smart Scenes", "UI:APP_SERVO": "Window Dial", "UI:APP_TIMER": "Smart Timer",
     "UI:APP_CALC": "Calculator", "UI:APP_UNIT": "Unit Converter", "UI:APP_CHECKLIST": "Safety List",
     "UI:APP_NOTES": "Quick Notes", "UI:APP_BREATHE": "Calm Breath",
     "UI:APP_CONTROLS": "Quick Controls", "UI:APP_LEARN": "Safety Coach",
   };
-  return (isAr ? arMap[a] : enMap[a]) || a;
+  return enMap[a] || a;
 }
 
 function renderActiveChat() {
@@ -2860,32 +2879,24 @@ function renderActiveChat() {
   if (!box || !sess) return;
   updateNewSessionBtnState();
   box.innerHTML = "";
-  const isDefaultAr = (callState.lang || "ar-EG").startsWith("ar");
 
   if (!sessionHasUserMessage(sess)) {
     const welcome = document.createElement("div");
     welcome.className = "ai-welcome-card";
-    welcome.dir = isDefaultAr ? "rtl" : "ltr";
+    welcome.dir = "ltr";
     const icHome = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>';
     const icWind = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/><path d="M17.7 7.7A2.5 2.5 0 1 1 19.5 12H2"/></svg>';
     const icTemp = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>';
     const icChart = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>';
-    const starters = isDefaultAr
-      ? [
-          [icHome, "طمني على البيت", "طمني على البيت دلوقتي"],
-          [icWind, "هوي البيت كله", "هوي البيت"],
-          [icTemp, "حرارة البيت والطقس", "قارن بين حرارة البيت جوه والطقس برا"],
-          [icChart, "تقرير اليوم بالرسم", "تقرير النهاردة بالرسم البياني"],
-        ]
-      : [
-          [icHome, "Check home safety", "How is my home safety right now?"],
-          [icWind, "Ventilate house", "Ventilate the house"],
-          [icTemp, "Indoor vs outdoor", "Compare indoor room temp and outside weather"],
-          [icChart, "Today's report", "Show me today's report with chart"],
-        ];
+    const starters = [
+      [icHome, "Check home safety", "How is my home safety right now?"],
+      [icWind, "Ventilate house", "Ventilate the house"],
+      [icTemp, "Indoor vs outdoor", "Compare indoor room temp and outside weather"],
+      [icChart, "Today's report", "Show me today's report with chart"],
+    ];
     welcome.innerHTML = `
-      <div class="ai-welcome-title">${isDefaultAr ? `أهلاً ${escapeHtml(getUserName())}! أنا جاهز أساعدك` : `Hi ${escapeHtml(getUserName())}! Ready when you are`}</div>
-      <div class="ai-welcome-sub">${isDefaultAr ? "ابعتلي أي أمر بالعامية أو الفرانكو أو الإنجليزي — أو اطلب نصيحة أو معلومة في أي موضوع." : "Send any command, ask about your home or weather, run math/conversions, or ask for practical advice."}</div>
+      <div class="ai-welcome-title">Hi ${escapeHtml(getUserName())}! Ready when you are</div>
+      <div class="ai-welcome-sub">Send any command, ask about your home or weather, run math/conversions, or ask for practical advice.</div>
       <div class="ai-starter-grid">
         ${starters.map(([ic, lbl, prompt]) => `<button type="button" class="ai-starter-btn" data-prompt="${escapeHtml(prompt)}"><span class="hs-inline-ic">${ic}</span><span>${escapeHtml(lbl)}</span></button>`).join("")}
       </div>
@@ -2900,17 +2911,17 @@ function renderActiveChat() {
   sess.messages.forEach((m, idx) => {
     const isLastMsg = idx === sess.messages.length - 1;
     const div = document.createElement("div");
-    const isAr = /[\u0600-\u06FF]/.test(m.content || "");
-    div.lang = isAr ? "ar" : "en";
-    div.dir = isAr ? "rtl" : "ltr";
+    div.lang = "en";
+    div.dir = "ltr";
     div.className = "msg " + (m.role === "user" ? "user" : "ai");
     if (m.role === "assistant") {
+      const displayContent = stripArabicText(m.content) || "Ready! Ask me anything about your home, sensors, or weather.";
       const modeLabel = m.mode === "cloud" ? "Cloud" : (m.mode === "fast-cmd" ? "Fast" : (m.mode === "local-llm" ? "Local AI" : "Smart"));
       const modeCls = m.mode === "cloud" ? "cloud" : (m.mode === "fast-cmd" ? "fast" : "");
       const latTxt = typeof m.latencyMs === "number" && m.latencyMs >= 0 ? ` · ${m.latencyMs}ms` : "";
       const hwActs = (m.actions || []).filter((a) => a !== "SHOW_CHART" && !a.startsWith("UI:HELP") && !a.startsWith("UI:REPORT") && a !== "UI:DIAGNOSTICS");
       const pillsHtml = hwActs.length
-        ? `<div class="action-pills-wrap">${hwActs.map((a) => `<span class="action-pill">✓ ${escapeHtml(humanizeActionLabel(a, m.actionLabels, isAr))}</span>`).join("")}</div>`
+        ? `<div class="action-pills-wrap">${hwActs.map((a) => `<span class="action-pill">✓ ${escapeHtml(humanizeActionLabel(a, m.actionLabels))}</span>`).join("")}</div>`
         : "";
 
       div.innerHTML = `
@@ -2921,23 +2932,23 @@ function renderActiveChat() {
             <span class="msg-badge ${modeCls}">${escapeHtml(modeLabel + latTxt)}</span>
           </div>
           <div class="msg-meta-right">
-            <button type="button" class="msg-tool-btn speak-btn" title="${isAr ? "اسمع الرد" : "Listen"}">
+            <button type="button" class="msg-tool-btn speak-btn" title="Listen">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
             </button>
-            <button type="button" class="msg-tool-btn copy-btn" title="${isAr ? "نسخ الرد" : "Copy"}">
+            <button type="button" class="msg-tool-btn copy-btn" title="Copy">
               <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
           </div>
         </div>
-        <div class="msg-body">${formatAiMessageHtml(m.content)}</div>
+        <div class="msg-body">${formatAiMessageHtml(displayContent)}</div>
         ${pillsHtml}
       `;
       const spk = div.querySelector(".speak-btn");
-      if (spk) spk.addEventListener("click", () => speakHuman(String(m.content || "").replace(/[*_`#]+/g, "")));
+      if (spk) spk.addEventListener("click", () => speakHuman(String(displayContent || "").replace(/[*_`#]+/g, "")));
       const cpy = div.querySelector(".copy-btn");
       if (cpy) cpy.addEventListener("click", () => {
         try {
-          navigator.clipboard.writeText(String(m.content || "").replace(/[*_`#]+/g, ""));
+          navigator.clipboard.writeText(String(displayContent || "").replace(/[*_`#]+/g, ""));
           cpy.style.color = "#0f6b47";
           setTimeout(() => { cpy.style.color = ""; }, 900);
         } catch (_) {}
@@ -2947,21 +2958,21 @@ function renderActiveChat() {
         const wrap = document.createElement("div");
         wrap.className = "action-pills-wrap";
         m.proposedActions.forEach((cmd) => {
-          const niceLbl = humanizeActionLabel(cmd, m.proposedLabels, isAr);
+          const niceLbl = humanizeActionLabel(cmd, m.proposedLabels);
           const b = document.createElement("button");
           b.type = "button";
           b.className = "action-pill confirm";
-          b.textContent = isAr ? `تأكيد: ${niceLbl}` : `Confirm: ${niceLbl}`;
+          b.textContent = `Confirm: ${niceLbl}`;
           b.onclick = async () => {
             b.disabled = true;
-            b.textContent = isAr ? `جارٍ التنفيذ...` : `Sending...`;
+            b.textContent = `Sending...`;
             try {
               await sendCommand(`CONFIRM:${cmd}`);
               b.textContent = `✓ ${niceLbl}`;
               b.style.cssText = "cursor:default;border:1px solid #059669;background:#d1fae5;color:#065f46;font-weight:700;";
             } catch (_) {
               b.disabled = false;
-              b.textContent = isAr ? `إعادة المحاولة: ${niceLbl}` : `Retry: ${niceLbl}`;
+              b.textContent = `Retry: ${niceLbl}`;
             }
           };
           wrap.appendChild(b);
@@ -3108,96 +3119,85 @@ function buildTelemetryPayload() {
 }
 
 function localSmartFallback(userMsg) {
-  const arDigits = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9" };
-  const raw = String(userMsg || "").replace(/[٠-٩]/g, (d) => arDigits[d] || d);
-  const ar = /[\u0600-\u06FF]/.test(raw);
-  const full = raw.toLowerCase()
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-    .replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ئ/g, "ي").replace(/ؤ/g, "و")
-    .replace(/\b(?:shaghal|shghal)\b/g, "شغل").replace(/\b(?:efta7|eftah)\b/g, "افتح")
-    .replace(/\b(?:2efel|efel|eqfel|etfi|tfi)\b/g, "اقفل").replace(/\b(?:marwa7a|marwaha|shafat)\b/g, "مروحه")
-    .replace(/\b(?:shobak|shbak|servo)\b/g, "شباك").replace(/\b(?:bazar|bazr|bezer)\b/g, "بزر");
-  const clauses = full.split(/(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|ولع|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|قفل|تقفل|سكر|وقف|خلي|اعمل|هات|جيب|وريني|عايز|ابعت|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر|لف|هوي)))/);
+  const full = String(userMsg || "").toLowerCase();
+  const clauses = full.split(/(?:,|;|\band\b|\bthen\b|\balso\b)/);
   const actions = [];
 
   const parseClause = (m) => {
     const t = (m || "").trim();
     if (!t) return;
-    if (/commands list|what commands|what can you do|ايه الاوامر|قائمه الاوامر|قايمه الاوامر|الاوامر المتاحه|تقدر تعمل ايه/.test(t)) {
+    if (/commands list|what commands|what can you do/.test(t)) {
       actions.push("UI:HELP_COMMANDS");
       return;
     }
-    if (/chart|graph|stat|history|today|report|summary|percentage|رسم|احصاييات|احصايات|النهارده|تقرير|تقارير|ملخص|نسب|نسبه|النسب|سجل/.test(t)) {
+    if (/chart|graph|stat|history|today|report|summary|percentage/.test(t)) {
       actions.push("SHOW_CHART");
     }
-    const isPolite = /^(?:can you|could you|would you|please|ممكن|تقدر|ينفع|لو سمحت|من فضلك|يا ريت|ياريت|عايزك|عاوزك)\b/.test(t)
-      && !/\b(?:explain|tell me about|تشرح|تحكيلي|تقولي عن)\b/.test(t);
-    if (!isPolite && (/[?؟]$/.test(t) || /^(is |are |what |how |why |tell me |check |هل |ايه |ما |في )/.test(t))) return;
-    if (/\b(do not|don't|dont|never)\b|متشغلش|ماتشغلش|متفتحش|ماتفتحش|متقفلش|ماتقفلش|متفصلش|بلاش|اوعي|لا ت/.test(t)) return;
+    const isPolite = /^(?:can you|could you|would you|please)\b/.test(t)
+      && !/\b(?:explain|tell me about)\b/.test(t);
+    if (!isPolite && (/[?]$/.test(t) || /^(is |are |what |how |why |tell me |check )/.test(t))) return;
+    if (/\b(do not|don't|dont|never)\b/.test(t)) return;
 
-    if (/export csv|download csv|صدر csv|حمل السجل|نزل السجل/.test(t)) actions.push("UI:EXPORT_CSV");
-    if (/print report|اطبع التقرير|طباعه التقرير/.test(t)) actions.push("UI:PRINT_REPORT");
-    if (/open logs|open history|افتح السجل|افتح السجلات/.test(t)) actions.push("UI:OPEN_LOGS");
-    if (/open hub|open controls|افتح لوحه التحكم/.test(t)) actions.push("UI:OPEN_HUB");
-    if (/open weather|افتح الطقس|توقعات الاسبوع/.test(t)) actions.push("UI:OPEN_WEATHER");
-    if (/open home|ارجع للرييسيه|الرييسيه/.test(t)) actions.push("UI:OPEN_HOME");
-    if (/open settings|افتح الاعدادات/.test(t)) actions.push("UI:OPEN_SETTINGS");
-    if (/phone settings|link phone|ربط الموبايل/.test(t)) actions.push("UI:OPEN_PHONE");
-    if (/test phone alert|test push|جرب تنبيه الموبايل|ابعت اشعار تجريبي/.test(t)) actions.push("UI:TEST_PHONE_ALERT");
+    if (/export csv|download csv/.test(t)) actions.push("UI:EXPORT_CSV");
+    if (/print report/.test(t)) actions.push("UI:PRINT_REPORT");
+    if (/open logs|open history/.test(t)) actions.push("UI:OPEN_LOGS");
+    if (/open hub|open controls/.test(t)) actions.push("UI:OPEN_HUB");
+    if (/open weather/.test(t)) actions.push("UI:OPEN_WEATHER");
+    if (/open home|go home/.test(t)) actions.push("UI:OPEN_HOME");
+    if (/open settings/.test(t)) actions.push("UI:OPEN_SETTINGS");
+    if (/phone settings|link phone/.test(t)) actions.push("UI:OPEN_PHONE");
+    if (/test phone alert|test push/.test(t)) actions.push("UI:TEST_PHONE_ALERT");
 
-    if (/\b(reset|restart|back to normal)\b|ريست|اعاده ضبط|رجع النظام|وقف الاختبار|اقفل التست|الغي الانذار|الغي الانزار/.test(t)) actions.push("RESET");
-    if (/\b(acknowledge|ack alarm|ack)\b|اكد الانذار|شوفت الانذار|استلمت الانذار/.test(t)) actions.push("ACK_ALARM");
-    if (/\b(simulate|gas leak test|demo leak)\b|محاكاه|تست غاز|جرب تسريب|نظام التست|اختبار السيستم/.test(t)) {
-      actions.push(/\b(stop|off|cancel)\b|وقف|اقفل|اطفي|الغي/.test(t) ? "RESET" : "SIM_GAS_LEAK");
+    if (/\b(reset|restart|back to normal)\b/.test(t)) actions.push("RESET");
+    if (/\b(acknowledge|ack alarm|ack)\b/.test(t)) actions.push("ACK_ALARM");
+    if (/\b(simulate|gas leak test|demo leak)\b/.test(t)) {
+      actions.push(/\b(stop|off|cancel)\b/.test(t) ? "RESET" : "SIM_GAS_LEAK");
     }
-    if (/ventilate|air out|vent everything|هوي البيت|هوي الشقه|هوي المكان|تهويه كامله|افتح كل حاجه|شغل كل حاجه/.test(t)) { actions.push("FAN:ON", "WINDOW:OPEN"); }
-    if (/close everything|turn everything off|shut everything|اقفل كل حاجه|اطفي كل حاجه|وقف كل حاجه/.test(t)) { actions.push("FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"); }
-    if (/all auto|everything auto|خلي كله اوتو|خلي كل حاجه اوتو|خلي كله تلقايي/.test(t)) { actions.push("FAN:AUTO", "WINDOW:AUTO"); }
-    if (/\b(emergency|evacuate|lockdown)\b|طواري/.test(t)) {
-      actions.push(/\b(off|stop|clear|safe)\b|اقفل|تقفل|وقف|اطفي|الغي/.test(t) ? "EMERGENCY:OFF" : "EMERGENCY:ON");
+    if (/ventilate|air out|vent everything/.test(t)) { actions.push("FAN:ON", "WINDOW:OPEN"); }
+    if (/close everything|turn everything off|shut everything/.test(t)) { actions.push("FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"); }
+    if (/all auto|everything auto/.test(t)) { actions.push("FAN:AUTO", "WINDOW:AUTO"); }
+    if (/\b(emergency|evacuate|lockdown)\b/.test(t)) {
+      actions.push(/\b(off|stop|clear|safe)\b/.test(t) ? "EMERGENCY:OFF" : "EMERGENCY:ON");
     }
-    if (/sleep mode|night mode|وضع النوم|وضع الليل/.test(t)) actions.push("THRESH:1100", "FAN:AUTO", "WINDOW:AUTO");
-    else if (/kitchen mode|cooking mode|وضع المطبخ|وضع الطبخ/.test(t)) actions.push("THRESH:1650", "FAN:AUTO");
-    else if (/away mode|وضع خارج البيت|وضع السفر/.test(t)) actions.push("THRESH:1250", "FAN:AUTO", "WINDOW:AUTO");
-    else if (/normal mode|default mode|الوضع العادي|وضع عادي/.test(t)) actions.push("THRESH:1500", "FAN:AUTO", "WINDOW:AUTO");
+    if (/sleep mode|night mode/.test(t)) actions.push("THRESH:1100", "FAN:AUTO", "WINDOW:AUTO");
+    else if (/kitchen mode|cooking mode/.test(t)) actions.push("THRESH:1650", "FAN:AUTO");
+    else if (/away mode/.test(t)) actions.push("THRESH:1250", "FAN:AUTO", "WINDOW:AUTO");
+    else if (/normal mode|default mode/.test(t)) actions.push("THRESH:1500", "FAN:AUTO", "WINDOW:AUTO");
 
-    if (/relay low|active low|ريلاي لو/.test(t)) actions.push("RELAY:LOW");
-    else if (/relay high|active high|ريلاي هاي/.test(t)) actions.push("RELAY:HIGH");
-    else if (/flip relay|relay polarity|invert relay|اقلب الريلاي|اعكس الريلاي/.test(t)) actions.push("RELAY:FLIP");
-    if (/full test|hardware test|full check|test all|اختبار كامل|تست كامل/.test(t)) actions.push("HARDWARE_TEST");
+    if (/relay low|active low/.test(t)) actions.push("RELAY:LOW");
+    else if (/relay high|active high/.test(t)) actions.push("RELAY:HIGH");
+    else if (/flip relay|relay polarity|invert relay/.test(t)) actions.push("RELAY:FLIP");
+    if (/full test|hardware test|full check|test all/.test(t)) actions.push("HARDWARE_TEST");
 
-    if (/window|servo|shutter|شباك|نافذه|هوايه|سيرفو|شاتر/.test(t)) {
-      const pctM = t.match(/(\d{1,3})\s*(?:%|في الميه)/);
-      const angM = t.match(/(?<!\d)(\d{1,3})\s*(?:deg|°|درجه)?(?!\d)/);
-      if (/نص/.test(t)) actions.push("SERVO:90");
-      else if (/ربع/.test(t)) actions.push("SERVO:45");
-      else if (/للاخر|كامله|علي الاخر/.test(t)) actions.push("SERVO:180");
-      else if (pctM) actions.push(`SERVO:${Math.round(Math.max(0, Math.min(100, parseInt(pctM[1], 10))) * 1.8)}`);
+    if (/window|servo|shutter/.test(t)) {
+      const pctM = t.match(/(\d{1,3})\s*%/);
+      const angM = t.match(/(?<!\d)(\d{1,3})\s*(?:deg|°)?(?!\d)/);
+      if (pctM) actions.push(`SERVO:${Math.round(Math.max(0, Math.min(100, parseInt(pctM[1], 10))) * 1.8)}`);
       else if (angM && parseInt(angM[1], 10) <= 180) actions.push(`SERVO:${parseInt(angM[1], 10)}`);
-      else actions.push(/test|تست|جرب/.test(t) ? "TEST_SERVO" : /close|shut|off|اقفل|تقفل|سكر|قفل|مقفول/.test(t) ? "WINDOW:CLOSE" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "WINDOW:AUTO" : "WINDOW:OPEN");
+      else actions.push(/test/.test(t) ? "TEST_SERVO" : /close|shut|off/.test(t) ? "WINDOW:CLOSE" : /auto/.test(t) ? "WINDOW:AUTO" : "WINDOW:OPEN");
     }
-    if (/buzzer|buzz|beep|siren|بازر|بازار|بزر|بزار|جرس|صفاره|سارينه|سرينه|الصوت/.test(t)) {
-      if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) actions.push("BUZZER:MUTE");
-      else if (/off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|توقف|اقفل|تقفل|اقفله|اطفيه|طفيه|وقفه/.test(t)) actions.push("BUZZER:OFF");
-      else if (/test|تست|جرب/.test(t)) actions.push("TEST_BUZZER");
+    if (/buzzer|buzz|beep|siren/.test(t)) {
+      if (/mute|silence|quiet/.test(t)) actions.push("BUZZER:MUTE");
+      else if (/off|stop/.test(t)) actions.push("BUZZER:OFF");
+      else if (/test/.test(t)) actions.push("TEST_BUZZER");
       else actions.push("BUZZER:ON");
-    } else if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) {
+    } else if (/mute|silence|quiet/.test(t)) {
       actions.push("BUZZER:MUTE");
-    } else if (/\b(turn it off|stop it|shut it off)\b|اقفله|اطفيه|طفيه|وقفه|افصله/.test(t)) {
+    } else if (/\b(turn it off|stop it|shut it off)\b/.test(t)) {
       if (state.buzzerOn) actions.push("BUZZER:OFF");
       else if (state.windowOpen) actions.push("WINDOW:CLOSE");
       else if (state.fanOn) actions.push("FAN:OFF");
     }
-    if (/fan|exhaust|مروحه|شفاط|تهويه/.test(t)) {
-      actions.push(/test|تست|جرب/.test(t) ? "TEST_FAN" : /off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|اقفل|تقفل/.test(t) ? "FAN:OFF" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "FAN:AUTO" : "FAN:ON");
+    if (/fan|exhaust/.test(t)) {
+      actions.push(/test/.test(t) ? "TEST_FAN" : /off|stop/.test(t) ? "FAN:OFF" : /auto/.test(t) ? "FAN:AUTO" : "FAN:ON");
     }
-    if (/calibrat|baseline|عاير|معايره/.test(t)) actions.push("CALIBRATE");
-    if (/threshold|limit|حد الغاز|حد الانذار|حد الانزار|الحد/.test(t)) {
+    if (/calibrat|baseline/.test(t)) actions.push("CALIBRATE");
+    if (/threshold|limit/.test(t)) {
       const num = t.match(/\b(\d{2,4})\b/);
-      if (/raise|increase|زود|ارفع|علي/.test(t)) {
+      if (/raise|increase/.test(t)) {
         const d = num ? parseInt(num[1], 10) : 150;
         actions.push(`THRESH:${Math.max(400, Math.min(2500, (state.thresh || 1500) + d))}`);
-      } else if (/lower|decrease|قلل|نزل|وطي/.test(t)) {
+      } else if (/lower|decrease/.test(t)) {
         const d = num ? parseInt(num[1], 10) : 150;
         actions.push(`THRESH:${Math.max(400, Math.min(2500, (state.thresh || 1500) - d))}`);
       } else if (num && num[1].length >= 3) {
@@ -3215,68 +3215,60 @@ function localSmartFallback(userMsg) {
   if (uniqActions.includes("UI:HELP_COMMANDS")) {
     return {
       actions: uniqActions,
-      reply: ar
-        ? "أقدر أنفذ فوراً: **شغّل/اقفل/أوتو المروحة**، **افتح/اقفل الشباك بأي زاوية 0–180° أو %**، **شغّل/اقفل/اسكت البزر**، **هوي البيت**، **أوضاع النوم والمطبخ والسفر**، **تغيير حد الغاز والمعايرة**، **تقرير اليوم بالرسم**، والطقس وحسابات سريعة!"
-        : "I can execute: **Fan on/off/auto**, **Window 0–180° or %**, **Buzzer on/off/mute**, **Ventilate house**, **Sleep/Kitchen/Away modes**, **Thresholds & Calibrate**, **Reports & Charts**, live weather & quick math!",
+      reply: "I can execute: **Fan on/off/auto**, **Window 0–180° or %**, **Buzzer on/off/mute**, **Ventilate house**, **Sleep/Kitchen/Away modes**, **Thresholds & Calibrate**, **Reports & Charts**, live weather & quick math!",
     };
   }
   if (uniqActions.includes("SIM_GAS_LEAK")) {
     return {
       actions: uniqActions,
-      reply: ar ? "تم تشغيل **محاكاة تسريب الغاز** (TEST MODE) محلياً." : "Started **demo gas leak simulation** (TEST MODE).",
+      reply: "Started **demo gas leak simulation** (TEST MODE).",
     };
   }
   if (uniqActions.includes("SHOW_CHART")) {
     return {
       actions: uniqActions,
-      reply: ar
-        ? (st.count ? `ملخص اليوم: **${st.count}** قراءة · متوسط **${st.avg} ADC** · أعلى قمة **${st.peak} ADC** الساعة ${st.peakTime} (${st.alarms} إنذار).` : "لا توجد قراءات مسجلة اليوم بعد.")
-        : (st.count ? `Today: **${st.count}** samples · avg **${st.avg} ADC** · peak **${st.peak} ADC** at ${st.peakTime} (${st.alarms} alarms).` : "No readings recorded today yet."),
+      reply: st.count ? `Today: **${st.count}** samples · avg **${st.avg} ADC** · peak **${st.peak} ADC** at ${st.peakTime} (${st.alarms} alarms).` : "No readings recorded today yet.",
     };
   }
   const hw = uniqActions.filter((a) => a !== "SHOW_CHART");
   const hwOnly = hw.filter((a) => !a.startsWith("UI:") && a !== "ACK_ALARM" && a !== "SIM_GAS_LEAK");
   if (hwOnly.length && !live) {
-    const nice = hwOnly.map((a) => humanizeActionLabel(a, null, ar)).join(ar ? " و" : ", ");
+    const nice = hwOnly.map((a) => humanizeActionLabel(a, null)).join(", ");
     return {
       actions: uniqActions.filter((a) => !hwOnly.includes(a)),
-      reply: ar
-        ? `الـ ESP32 غير متصل حالياً، فمش هقدر أنفذ (**${nice}**). وصّله من الإعدادات أو فعّل Demo Sim.`
-        : `ESP32 is offline, so I can't run (**${nice}**). Connect it in Settings or enable Demo Sim.`,
+      reply: `ESP32 is offline, so I can't run (**${nice}**). Connect it in Settings or enable Demo Sim.`,
     };
   }
   if (hw.length) {
-    const nice = hw.map((a) => humanizeActionLabel(a, null, ar)).join(ar ? " و" : ", ");
-    return { actions: uniqActions, reply: ar ? `تم تنفيذ: **${nice}** ✓` : `Done ✓ **${nice}**.` };
+    const nice = hw.map((a) => humanizeActionLabel(a, null)).join(", ");
+    return { actions: uniqActions, reply: `Done ✓ **${nice}**.` };
   }
   const dt = new Date();
-  if (/what time|time is it|الساعه كام|الوقت كام/.test(m)) {
+  if (/what time|time is it/.test(m)) {
     const tm = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return { actions: [], reply: ar ? `الساعة دلوقتي **${tm}**.` : `It's **${tm}**.` };
+    return { actions: [], reply: `It's **${tm}**.` };
   }
-  if (/weather|forecast|wind|pressure|aqi|outside|outdoor|الطقس|طقس|برا|بره/.test(m) && state.weather && state.weather.available) {
+  if (/weather|forecast|wind|pressure|aqi|outside|outdoor/.test(m) && state.weather && state.weather.available) {
     const wx = state.weather;
     return {
       actions: [],
-      reply: ar ? `الطقس في ${wx.city}: **${wx.tempC}°C** (${wx.conditionAr})، رياح ${wx.windKmh} كم/س.` : `In ${wx.city}: **${wx.tempC}°C** (${wx.conditionEn}), wind ${wx.windKmh} km/h.`,
+      reply: `In ${wx.city}: **${wx.tempC}°C** (${wx.conditionEn}), wind ${wx.windKmh} km/h.`,
     };
   }
-  if (live && /temp|heat|hot|humid|climate|dht|حراره|رطوبه/.test(m)) {
+  if (live && /temp|heat|hot|humid|climate|dht/.test(m)) {
     return {
       actions: [],
       reply: state.dhtOk
-        ? (ar ? `درجة الحرارة جوه البيت **${Number(state.tempC).toFixed(1)}°C** والرطوبة **${Math.round(state.humidity)}%**.` : `Indoor temp is **${Number(state.tempC).toFixed(1)}°C** with **${Math.round(state.humidity)}%** humidity.`)
-        : (ar ? "حساس الحرارة جوه البيت (DHT11) غير متصل حالياً." : "Indoor DHT11 sensor is currently offline."),
+        ? `Indoor temp is **${Number(state.tempC).toFixed(1)}°C** with **${Math.round(state.humidity)}%** humidity.`
+        : "Indoor DHT11 sensor is currently offline.",
     };
   }
-  if (/hello|hi|hey|اهلا|مرحبا|ازيك|عامل ايه/.test(m)) {
-    return { actions: [], reply: ar ? "أهلاً بيك! قولي أعملك إيه؟" : "Hey! What can I do for you?" };
+  if (/hello|hi|hey/.test(m)) {
+    return { actions: [], reply: "Hey! What can I do for you?" };
   }
   return {
     actions: [],
-    reply: ar
-      ? "تم! قولي مثلاً **شغّل المروحة**، **افتح الشباك 90°**، **هوي البيت**، أو **تقرير اليوم**."
-      : "Ready! Try **Turn on fan**, **Open window 90°**, **Ventilate**, or **Today's report**.",
+    reply: "Ready! Try **Turn on fan**, **Open window 90°**, **Ventilate**, or **Today's report**.",
   };
 }
 
@@ -3359,8 +3351,7 @@ async function queryCopilot(text, fromVoice = false) {
     else if (act === "UI:OPEN_PHONE") { closeAiWindow(); if ($("phoneLinkModal")) $("phoneLinkModal").classList.add("open"); }
     else if (act.startsWith("UI:APP_") && window.HomeSaverMiniApps) { closeAiWindow(); window.HomeSaverMiniApps.handleAction(act); }
     else if (act === "UI:TEST_PHONE_ALERT") { sendRemotePhoneTestAlert(); }
-    else if (act === "UI:LANG_AR") { setAiLanguage("ar-EG"); logEvent("AI", "Voice language set to Arabic (ar-EG)"); }
-    else if (act === "UI:LANG_EN") { setAiLanguage("en-US"); logEvent("AI", "Voice language set to English (en-US)"); }
+    else if (act === "UI:LANG_AR" || act === "UI:LANG_EN") { setAiLanguage("en-US"); logEvent("AI", "Voice language locked to English (en-US)"); }
     else if (act === "UI:WEB_BEEP_OFF") { state.webBeep = false; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: OFF"; }
     else if (act === "UI:WEB_BEEP_ON") { state.webBeep = true; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: ON"; }
     else if (act === "UI:NEW_CHAT") { createNewSession(true, false); }
@@ -3395,6 +3386,7 @@ async function queryCopilot(text, fromVoice = false) {
     };
   }
 
+  reply = stripArabicText(reply) || "Done! Let me know if you need anything else.";
   sess.messages.push({ role: "assistant", content: reply, actions, actionLabels, proposedActions, proposedLabels, suggestions, mode, latencyMs, chartData });
   saveSessions();
   renderActiveChat();
@@ -3407,18 +3399,9 @@ function loadVoices() {
   if ("speechSynthesis" in window) callState.voices = window.speechSynthesis.getVoices() || [];
 }
 
-function pickBestHumanVoice(isAr = false) {
+function pickBestHumanVoice() {
   const voices = callState.voices.length ? callState.voices : (window.speechSynthesis ? window.speechSynthesis.getVoices() : []);
   if (!voices.length) return null;
-  if (isAr) {
-    return (
-      voices.find((v) => /^ar-EG/i.test(v.lang) && /natural|neural|salma|shakir|online/i.test(v.name)) ||
-      voices.find((v) => /^ar/i.test(v.lang) && /natural|neural|online|google/i.test(v.name)) ||
-      voices.find((v) => /^ar-EG/i.test(v.lang)) ||
-      voices.find((v) => /^ar/i.test(v.lang)) ||
-      null
-    );
-  }
   return (
     voices.find((v) => /en/i.test(v.lang) && /natural|neural|ava|aria|jenny|guy|google us english|samantha/i.test(v.name)) ||
     voices.find((v) => /en-US/i.test(v.lang)) ||
@@ -3599,16 +3582,17 @@ function startVoiceVisualizerLoop() {
 function speakWithBrowserFallback(text, gen, doneOnce) {
   if (gen !== callState.speakGen) return;
   if (!("speechSynthesis" in window)) { doneOnce(); return; }
-  const isAr = /[\u0600-\u06FF]/.test(text);
-  const utter = new SpeechSynthesisUtterance(text);
-  const voice = pickBestHumanVoice(isAr);
+  const cleanText = stripArabicText(text);
+  if (!cleanText) { doneOnce(); return; }
+  const utter = new SpeechSynthesisUtterance(cleanText);
+  const voice = pickBestHumanVoice();
   if (voice) utter.voice = voice;
-  utter.lang = isAr ? "ar-EG" : "en-US";
-  utter.rate = isAr ? 1.02 : 1.0;
+  utter.lang = "en-US";
+  utter.rate = 1.0;
   utter.pitch = 1.0;
   utter.onend = doneOnce;
   utter.onerror = doneOnce;
-  callState.ttsWatchdog = setTimeout(doneOnce, Math.max(5000, Math.min(28000, text.length * 85 + 2500)));
+  callState.ttsWatchdog = setTimeout(doneOnce, Math.max(5000, Math.min(28000, cleanText.length * 85 + 2500)));
   try { window.speechSynthesis.speak(utter); } catch (_) { doneOnce(); }
 }
 
@@ -3635,7 +3619,8 @@ async function speakHuman(text, onDone) {
     finish();
   };
 
-  const isAr = /[\u0600-\u06FF]/.test(text);
+  const cleanText = stripArabicText(text);
+  if (!cleanText) { doneOnce(); return; }
   const ttsCtrl = new AbortController();
   callState.ttsAbortCtrl = ttsCtrl;
   const ttsFetchTimer = setTimeout(() => { try { ttsCtrl.abort(); } catch (_) {} }, 4500);
@@ -3643,7 +3628,7 @@ async function speakHuman(text, onDone) {
     const res = await apiFetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, lang: isAr ? "ar-EG" : "en-US" }),
+      body: JSON.stringify({ text: cleanText, lang: "en-US" }),
       signal: ttsCtrl.signal,
     });
     clearTimeout(ttsFetchTimer);
@@ -3710,7 +3695,7 @@ function startListeningCycle() {
   stopRecognitionSafe();
   const rGen = ++callState.recGen;
   const rec = new SR();
-  rec.lang = callState.lang || "ar-EG";
+  rec.lang = "en-US";
   rec.continuous = false;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
@@ -3726,7 +3711,7 @@ function startListeningCycle() {
     if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
     callState.idleCloseTimer = setTimeout(() => {
       if (rGen !== callState.recGen || !callState.active || callState.phase !== "LISTENING") return;
-      setVoicePillText(callState.lang.startsWith("ar") ? "تم الإغلاق تلقائياً" : "Closing voice bar...");
+      setVoicePillText("Closing voice bar...");
       setTimeout(() => { if (callState.pillOpen && callState.phase === "LISTENING") closeVoicePill(); }, 450);
     }, 9000);
   };
@@ -3809,7 +3794,7 @@ function applyVoiceFocus(focusKey, userText) {
   const badgeEl = $("vpcBadge");
   const valEl = $("vpcValue");
   const subEl = $("vpcSub");
-  const key = focusKey || (/(temp|temperature|weather|forecast|hot|cold|حراره|حرارة|طقس|جو)/i.test(userText || "") ? "weather" : "");
+  const key = focusKey || (/(temp|temperature|weather|forecast|hot|cold)/i.test(userText || "") ? "weather" : "");
   if (!key) return;
 
   let badge = "LIVE";
@@ -3902,7 +3887,7 @@ async function handleVoiceTurn(spokenText) {
   callState.thinkingWatchdog = setTimeout(() => {
     if (turnGen !== callState.turnGen || !callState.active || callState.phase !== "THINKING") return;
     setCallPhase("LISTENING", "Listening...");
-    setVoicePillText(callState.lang.startsWith("ar") ? "تأخر الرد — اسأل تاني" : "Timed out — try again");
+    setVoicePillText("Timed out — try again");
     startListeningCycle();
   }, 15000);
 
@@ -3934,19 +3919,15 @@ async function handleVoiceTurn(spokenText) {
   });
 }
 
-function setAiLanguage(langCode) {
-  callState.lang = langCode === "en-US" ? "en-US" : "ar-EG";
-  try { localStorage.setItem("homesaver_ai_lang", callState.lang); } catch (_) {}
+function setAiLanguage() {
+  callState.lang = "en-US";
+  try { localStorage.setItem("homesaver_ai_lang", "en-US"); } catch (_) {}
   updateVoicePillLangUI();
   renderActiveChat();
 }
 
 function updateVoicePillLangUI() {
-  const isAr = (callState.lang || "ar-EG").startsWith("ar");
-  const code = isAr ? "AR" : "EN";
-  if ($("voicePillLangBtn")) $("voicePillLangBtn").textContent = code;
-  if ($("aiLangToggleBtn")) $("aiLangToggleBtn").textContent = code;
-  if ($("chatInput")) $("chatInput").placeholder = isAr ? "اكتب أي أمر أو سؤال..." : "Ask HomeSaver AI anything...";
+  if ($("chatInput")) $("chatInput").placeholder = "Ask HomeSaver AI anything or send a command...";
 }
 
 function unlockMobileVoiceAudio() {
@@ -3974,7 +3955,7 @@ function openVoicePill() {
   const centerBtn = document.querySelector(".m-nav-center");
   if (centerBtn) centerBtn.classList.add("voice-active");
   updateVoicePillLangUI();
-  setVoicePillText(callState.lang.startsWith("ar") ? "اتكلم دلوقتي... سامعك" : "Speak naturally... I'm listening");
+  setVoicePillText("Speak naturally... I'm listening");
   startVoiceCall();
 }
 
@@ -4002,7 +3983,7 @@ function startVoiceCall() {
   callState.active = true;
   if ($("callStartBtn")) $("callStartBtn").style.display = "none";
   if ($("callEndBtn")) $("callEndBtn").style.display = "inline-flex";
-  if ($("callTranscript")) $("callTranscript").textContent = "Listening — speak naturally in Arabic or English.";
+  if ($("callTranscript")) $("callTranscript").textContent = "Listening — speak naturally in English.";
   // On mobile, let SpeechRecognition own the hardware mic exclusively (prevents Android mic contention)
   if (!IS_MOBILE_DEVICE) {
     ensureMicAudioAnalyser().then(() => {
@@ -4131,18 +4112,16 @@ function bindEvents() {
   // Bottom-right floating animated orb opens the top-center Voice Command Pill
   if ($("floatingAiBtn")) $("floatingAiBtn").addEventListener("click", () => toggleVoicePill());
   if ($("voicePillCloseBtn")) $("voicePillCloseBtn").addEventListener("click", () => closeVoicePill());
-  if ($("voicePillLangBtn")) $("voicePillLangBtn").addEventListener("click", () => {
-    const next = (callState.lang || "ar-EG").startsWith("ar") ? "en-US" : "ar-EG";
-    setAiLanguage(next);
-    if (callState.active && callState.phase === "LISTENING") {
-      stopRecognitionSafe();
-      startListeningCycle();
-    }
-  });
-  if ($("aiLangToggleBtn")) $("aiLangToggleBtn").addEventListener("click", () => {
-    const next = (callState.lang || "ar-EG").startsWith("ar") ? "en-US" : "ar-EG";
-    setAiLanguage(next);
-  });
+  if ($("saveEmergNumberBtn") && $("emergNumberInput")) {
+    $("saveEmergNumberBtn").addEventListener("click", () => {
+      const cleaned = String($("emergNumberInput").value || "").replace(/[^\d+*#]/g, "").slice(0, 20) || "112";
+      try { localStorage.setItem("hs_emergency_number", cleaned); } catch (_) {}
+      $("emergNumberInput").value = cleaned;
+      syncEmergencyNumberUI();
+      logEvent("SYS", `Emergency call number updated to ${cleaned}`);
+    });
+  }
+  syncEmergencyNumberUI();
   if ($("voicePillText")) $("voicePillText").addEventListener("click", () => { closeVoicePill(); openAiWindow("chat"); });
   if ($("voicePillOrb")) $("voicePillOrb").addEventListener("click", () => {
     if (callState.phase === "SPEAKING") interruptAiAndListen();
@@ -4167,7 +4146,14 @@ function bindEvents() {
   }
   if ($("wxCitySelect")) {
     const savedCity = localStorage.getItem("homesaver_wx_city");
-    if (savedCity) $("wxCitySelect").value = savedCity;
+    const allowed = Array.from($("wxCitySelect").options).map((o) => o.value);
+    if (savedCity && allowed.includes(savedCity)) {
+      $("wxCitySelect").value = savedCity;
+    } else {
+      const fallback = "51.5072,-0.1276,London";
+      $("wxCitySelect").value = fallback;
+      try { localStorage.setItem("homesaver_wx_city", fallback); } catch (_) {}
+    }
     $("wxCitySelect").addEventListener("change", () => {
       localStorage.setItem("homesaver_wx_city", $("wxCitySelect").value);
       fetchLiveWeather(true);
@@ -4408,8 +4394,8 @@ function bindEvents() {
     if (!callState.active) startVoiceCall();
     else { setCallPhase("LISTENING", "Listening..."); startListeningCycle(); }
   });
-  const savedAiLang = localStorage.getItem("homesaver_ai_lang");
-  callState.lang = savedAiLang === "en-US" ? "en-US" : "ar-EG";
+  callState.lang = "en-US";
+  try { localStorage.setItem("homesaver_ai_lang", "en-US"); } catch (_) {}
   updateVoicePillLangUI();
 
   // Daily / Weekly / Monthly period switcher
@@ -4448,21 +4434,15 @@ function bindEvents() {
     renderHistoryView();
   });
 
-  // Hardware Guide bilingual toggle (English / Arabic inside Guide page only)
-  if ($("guideEnBtn") && $("guideArBtn")) {
-    $("guideEnBtn").addEventListener("click", () => {
-      $("guideEnBtn").classList.add("active");
-      $("guideArBtn").classList.remove("active");
-      if ($("guideContentEn")) $("guideContentEn").style.display = "block";
-      if ($("guideContentAr")) $("guideContentAr").style.display = "none";
-    });
-    $("guideArBtn").addEventListener("click", () => {
-      $("guideArBtn").classList.add("active");
-      $("guideEnBtn").classList.remove("active");
-      if ($("guideContentEn")) $("guideContentEn").style.display = "none";
-      if ($("guideContentAr")) $("guideContentAr").style.display = "block";
-    });
-  }
+  // Open Emergency Overlay immediately if launched via Push "Call Emergency" action
+  try {
+    const sp = new URLSearchParams(window.location.search || "");
+    if (sp.get("emergency") === "call") {
+      syncEmergencyNumberUI();
+      const ov = $("emergencyAlertOverlay");
+      if (ov) ov.classList.add("open");
+    }
+  } catch (_) {}
 
   window.addEventListener("resize", () => {
     drawHeroWave();
@@ -5385,6 +5365,11 @@ async function init() {
   // Handle browser push subscription rotation from Service Worker (fixes H-02)
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", async (ev) => {
+      if (ev.data && ev.data.type === "EMERGENCY_CALL_REQUEST") {
+        syncEmergencyNumberUI();
+        const ov = $("emergencyAlertOverlay");
+        if (ov) ov.classList.add("open");
+      }
       if (ev.data && ev.data.type === "PUSH_SUBSCRIPTION_ROTATED" && ev.data.subscription) {
         try {
           await apiFetch("/api/push/subscribe", {

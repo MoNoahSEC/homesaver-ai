@@ -55,17 +55,21 @@ TTS_CACHE = OrderedDict()
 TTS_CACHE_LOCK = threading.Lock()
 
 
+def _strip_arabic_text(text: str) -> str:
+    cleaned = re.sub(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+", "", str(text or ""))
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
 def synthesize_neural_tts(text: str, lang_hint: str = "") -> bytes:
-    """Synthesize ultra-human neural speech (MP3) via Microsoft Edge Neural TTS."""
+    """Synthesize ultra-human English neural speech (MP3) via Microsoft Edge Neural TTS."""
     if edge_tts is None:
         return b""
-    cleaned = re.sub(r"[*_`#~]+", "", str(text or "")).strip()
+    cleaned = re.sub(r"[*_`#~]+", "", _strip_arabic_text(text)).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)[:550]
     if not cleaned:
         return b""
-    is_ar = _is_arabic(cleaned) or str(lang_hint or "").lower().startswith("ar")
-    voice = "ar-EG-SalmaNeural" if is_ar else "en-US-AvaMultilingualNeural"
-    rate = "+10%" if is_ar else "+6%"
+    voice = "en-US-AvaMultilingualNeural"
+    rate = "+6%"
     cache_key = (voice, cleaned)
     with TTS_CACHE_LOCK:
         cached = TTS_CACHE.get(cache_key)
@@ -748,43 +752,43 @@ OLLAMA_PORT = int(os.environ.get("OLLAMA_SERVER_PORT", "11434"))
 DEFAULT_MODEL = "qwen2.5:3b"
 
 # -------- LIVE OUTDOOR WEATHER & AIR QUALITY (Open-Meteo, Free, Zero API Key) --------
-WEATHER_DEFAULT_LAT = float(os.environ.get("HOMESAVER_LAT", "30.0444"))
-WEATHER_DEFAULT_LON = float(os.environ.get("HOMESAVER_LON", "31.2357"))
-WEATHER_DEFAULT_CITY = os.environ.get("HOMESAVER_CITY", "Cairo").strip() or "Cairo"
+WEATHER_DEFAULT_LAT = float(os.environ.get("HOMESAVER_LAT", "51.5072"))
+WEATHER_DEFAULT_LON = float(os.environ.get("HOMESAVER_LON", "-0.1276"))
+WEATHER_DEFAULT_CITY = os.environ.get("HOMESAVER_CITY", "London").strip() or "London"
 WEATHER_CACHE_TTL_SEC = 600.0
 WEATHER_CACHE = {}
 WEATHER_LOCK = threading.Lock()
 MORNING_BRIEF_DATE_FILE = os.path.join(DATA_DIR, "morning_brief_date.txt")
 
 WMO_WEATHER_MAP = {
-    0: ("Clear Sky", "مشمس وصافي"),
-    1: ("Mainly Clear", "صافي غالباً"),
-    2: ("Partly Cloudy", "غائم جزئياً"),
-    3: ("Overcast", "غائم كلياً"),
-    45: ("Foggy", "ضباب خفيف"),
-    48: ("Dense Fog", "ضباب كثيف"),
-    51: ("Light Drizzle", "رذاذ خفيف"),
-    53: ("Drizzle", "رذاذ متوسط"),
-    55: ("Heavy Drizzle", "رذاذ غزير"),
-    56: ("Freezing Drizzle", "رذاذ بارد"),
-    57: ("Heavy Freezing Drizzle", "رذاذ بارد كثيف"),
-    61: ("Light Rain", "أمطار خفيفة"),
-    63: ("Moderate Rain", "أمطار متوسطة"),
-    65: ("Heavy Rain", "أمطار غزيرة"),
-    66: ("Freezing Rain", "أمطار باردة"),
-    67: ("Heavy Freezing Rain", "أمطار باردة غزيرة"),
-    71: ("Light Snow", "ثلوج خفيفة"),
-    73: ("Moderate Snow", "ثلوج متوسطة"),
-    75: ("Heavy Snow", "ثلوج غزيرة"),
-    77: ("Snow Grains", "حبيبات ثلج"),
-    80: ("Rain Showers", "زخات مطر خفيفة"),
-    81: ("Moderate Showers", "زخات مطر متوسطة"),
-    82: ("Violent Showers", "زخات مطر غزيرة"),
-    85: ("Snow Showers", "زخات ثلج"),
-    86: ("Heavy Snow Showers", "زخات ثلج غزيرة"),
-    95: ("Thunderstorm", "عاصفة رعدية"),
-    96: ("Thunderstorm & Hail", "عاصفة رعدية وبرد"),
-    99: ("Severe Thunderstorm", "عاصفة رعدية شديدة"),
+    0: ("Clear Sky", "Clear Sky"),
+    1: ("Mainly Clear", "Mainly Clear"),
+    2: ("Partly Cloudy", "Partly Cloudy"),
+    3: ("Overcast", "Overcast"),
+    45: ("Foggy", "Foggy"),
+    48: ("Dense Fog", "Dense Fog"),
+    51: ("Light Drizzle", "Light Drizzle"),
+    53: ("Drizzle", "Drizzle"),
+    55: ("Heavy Drizzle", "Heavy Drizzle"),
+    56: ("Freezing Drizzle", "Freezing Drizzle"),
+    57: ("Heavy Freezing Drizzle", "Heavy Freezing Drizzle"),
+    61: ("Light Rain", "Light Rain"),
+    63: ("Moderate Rain", "Moderate Rain"),
+    65: ("Heavy Rain", "Heavy Rain"),
+    66: ("Freezing Rain", "Freezing Rain"),
+    67: ("Heavy Freezing Rain", "Heavy Freezing Rain"),
+    71: ("Light Snow", "Light Snow"),
+    73: ("Moderate Snow", "Moderate Snow"),
+    75: ("Heavy Snow", "Heavy Snow"),
+    77: ("Snow Grains", "Snow Grains"),
+    80: ("Rain Showers", "Rain Showers"),
+    81: ("Moderate Showers", "Moderate Showers"),
+    82: ("Violent Showers", "Violent Showers"),
+    85: ("Snow Showers", "Snow Showers"),
+    86: ("Heavy Snow Showers", "Heavy Snow Showers"),
+    95: ("Thunderstorm", "Thunderstorm"),
+    96: ("Thunderstorm & Hail", "Thunderstorm & Hail"),
+    99: ("Severe Thunderstorm", "Severe Thunderstorm"),
 }
 
 
@@ -792,29 +796,28 @@ def _wind_direction_labels(deg) -> tuple:
     try:
         d = float(deg) % 360.0
     except (TypeError, ValueError):
-        return "N", "شمالية"
+        return "N", "N"
     dirs_en = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
-    dirs_ar = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
     idx = int((d + 22.5) // 45) % 8
-    return dirs_en[idx], dirs_ar[idx]
+    return dirs_en[idx], dirs_en[idx]
 
 
 def _aqi_labels(aqi) -> tuple:
     if aqi is None:
-        return "Unknown", "غير متاح"
+        return "Unknown", "Unknown"
     try:
         val = float(aqi)
     except (TypeError, ValueError):
-        return "Unknown", "غير متاح"
+        return "Unknown", "Unknown"
     if val <= 50:
-        return "Good", "جيد جداً"
+        return "Good", "Good"
     if val <= 100:
-        return "Moderate", "متوسط"
+        return "Moderate", "Moderate"
     if val <= 150:
-        return "Sensitive", "متوسط للحساسين"
+        return "Sensitive", "Sensitive"
     if val <= 200:
-        return "Unhealthy", "غير صحي"
-    return "Very Unhealthy", "ملوث بشدة"
+        return "Unhealthy", "Unhealthy"
+    return "Very Unhealthy", "Very Unhealthy"
 
 
 def classify_weather_theme(weather_code: int, is_day: bool, wind_speed: float, wind_gusts: float = 0.0, cloud_cover: float = 0.0, temp_c: float = 22.0) -> str:
@@ -930,34 +933,33 @@ def fetch_live_weather(lat: float = None, lon: float = None, force: bool = False
     temp_max = round(float(t_max_arr[0]), 1) if t_max_arr else temp_c
     temp_min = round(float(t_min_arr[0]), 1) if t_min_arr else temp_c
 
-    ar_days = ["الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
     en_days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     weekly = []
     for idx in range(min(7, len(t_max_arr), len(t_min_arr))):
         d_code = int(d_code_arr[idx]) if idx < len(d_code_arr) and d_code_arr[idx] is not None else 0
         d_wind = round(float(d_wind_arr[idx]), 1) if idx < len(d_wind_arr) and d_wind_arr[idx] is not None else 0.0
         d_prec = int(round(float(d_prec_arr[idx]))) if idx < len(d_prec_arr) and d_prec_arr[idx] is not None else 0
-        d_en, d_ar = WMO_WEATHER_MAP.get(d_code, ("Clear Sky", "صافي"))
+        d_en, _ = WMO_WEATHER_MAP.get(d_code, ("Clear Sky", "Clear Sky"))
         d_theme = classify_weather_theme(d_code, True, d_wind, d_wind, 0.0, float(t_max_arr[idx]))
         date_str = str(d_time_arr[idx]) if idx < len(d_time_arr) else ""
         if idx == 0:
-            lbl_ar, lbl_en = "اليوم", "Today"
+            lbl_en = "Today"
         elif idx == 1:
-            lbl_ar, lbl_en = "غداً", "Tomorrow"
+            lbl_en = "Tomorrow"
         else:
             try:
                 wd = datetime.date.fromisoformat(date_str).weekday()
-                lbl_ar, lbl_en = ar_days[wd], en_days[wd]
+                lbl_en = en_days[wd]
             except Exception:
-                lbl_ar, lbl_en = date_str, date_str
+                lbl_en = date_str
         weekly.append({
             "date": date_str,
-            "dayAr": lbl_ar,
+            "dayAr": lbl_en,
             "dayEn": lbl_en,
             "tempMaxC": round(float(t_max_arr[idx]), 1),
             "tempMinC": round(float(t_min_arr[idx]), 1),
             "weatherCode": d_code,
-            "conditionAr": d_ar,
+            "conditionAr": d_en,
             "conditionEn": d_en,
             "theme": d_theme,
             "windMaxKmh": d_wind,
@@ -968,11 +970,13 @@ def fetch_live_weather(lat: float = None, lon: float = None, force: bool = False
     pm25 = aq_cur.get("pm2_5")
     pm10 = aq_cur.get("pm10")
     uv_idx = aq_cur.get("uv_index")
-    aqi_en, aqi_ar = _aqi_labels(us_aqi)
+    aqi_en, _ = _aqi_labels(us_aqi)
 
-    cond_en, cond_ar = WMO_WEATHER_MAP.get(code, ("Clear Sky", "صافي"))
+    cond_en, _ = WMO_WEATHER_MAP.get(code, ("Clear Sky", "Clear Sky"))
     if not is_day and code == 0:
-        cond_en, cond_ar = "Clear Night", "ليلة صافية"
+        cond_en = "Clear Night"
+    cond_ar = cond_en
+    aqi_ar = aqi_en
     theme = classify_weather_theme(code, is_day, wind_kmh, wind_gusts, cloud_cover, temp_c)
 
     city_label = clean_city or (WEATHER_DEFAULT_CITY if (abs(use_lat - WEATHER_DEFAULT_LAT) < 0.08 and abs(use_lon - WEATHER_DEFAULT_LON) < 0.08) else f"{use_lat:.2f}, {use_lon:.2f}")
@@ -1015,23 +1019,18 @@ def fetch_live_weather(lat: float = None, lon: float = None, force: bool = False
 
 
 def build_daily_greeting(wx: dict, tel: dict = None) -> dict:
-    """Build a compact, warm time-of-day Arabic/English greeting combining weather + home safety status."""
+    """Build a compact, warm time-of-day English greeting combining weather + home safety status."""
     hour = datetime.datetime.now().hour
     if 5 <= hour < 12:
-        title_ar, title_en = "صباح الخير! إزيك عامل إيه؟", "Good morning! How are you doing?"
+        title_en = "Good morning! How are you doing?"
     elif 12 <= hour < 17:
-        title_ar, title_en = "مساء النور! إزيك عامل إيه؟", "Good afternoon! How's your day?"
+        title_en = "Good afternoon! How's your day?"
     elif 17 <= hour < 22:
-        title_ar, title_en = "مساء الفل! إزيك عامل إيه؟", "Good evening! How are you doing?"
+        title_en = "Good evening! How are you doing?"
     else:
-        title_ar, title_en = "أهلاً بيك! إزيك عامل إيه؟", "Hey there! All quiet tonight."
+        title_en = "Hey there! All quiet tonight."
 
     t = metrics.coerce_telemetry(tel or {})
-    home_ar = (
-        f"البيت آمن ({t['safetyScore']}%) والغاز {t['gas']} ADC"
-        if t.get("connected") and not t.get("alarm") and not t.get("emergency")
-        else ("تنبيه نشط بالبيت!" if (t.get("alarm") or t.get("emergency")) else "البيت في وضع الاستعداد")
-    )
     home_en = (
         f"Home safe ({t['safetyScore']}%, Gas {t['gas']} ADC)"
         if t.get("connected") and not t.get("alarm") and not t.get("emergency")
@@ -1039,20 +1038,14 @@ def build_daily_greeting(wx: dict, tel: dict = None) -> dict:
     )
 
     if wx and wx.get("available"):
-        aqi_part_ar = f" · جودة الهواء {wx['aqi']} ({wx['aqiLabelAr']})" if wx.get("aqi") is not None else ""
         aqi_part_en = f" · AQI {wx['aqi']} ({wx['aqiLabelEn']})" if wx.get("aqi") is not None else ""
-        short_ar = (
-            f"الطقس {wx['conditionAr']} {wx['tempC']}°C (العظمى {wx['tempMaxC']}° / الصغرى {wx['tempMinC']}°)، "
-            f"الرياح {wx['windKmh']} كم/س ({wx['windDirAr']})، الضغط {wx['pressureHpa']} hPa{aqi_part_ar} — {home_ar}."
-        )
         short_en = (
             f"{wx['conditionEn']} {wx['tempC']}°C (H {wx['tempMaxC']}° / L {wx['tempMinC']}°), "
             f"Wind {wx['windKmh']} km/h {wx['windDirEn']}, Pressure {wx['pressureHpa']} hPa{aqi_part_en} — {home_en}."
         )
     else:
-        short_ar = f"{home_ar}."
         short_en = f"{home_en}."
-    return {"titleAr": title_ar, "titleEn": title_en, "shortAr": short_ar, "shortEn": short_en}
+    return {"titleAr": title_en, "titleEn": title_en, "shortAr": short_en, "shortEn": short_en}
 
 
 def _morning_briefing_loop():
@@ -1072,8 +1065,8 @@ def _morning_briefing_loop():
             with SYNC_LOCK:
                 tel = dict(SHARED_STATE["telemetry"]) if SHARED_STATE["telemetry"] else {}
             greet = build_daily_greeting(wx, tel)
-            title = greet["titleAr"]
-            body = greet["shortAr"]
+            title = greet["titleEn"]
+            body = greet["shortEn"]
             trigger_native_web_push_async(title, body, urgent=False)
             trigger_server_ntfy_async(title, body, priority="3")
             with open(MORNING_BRIEF_DATE_FILE, "w", encoding="utf-8") as f:
@@ -1085,10 +1078,10 @@ def _morning_briefing_loop():
 
 SYSTEM_PROMPT = """You are HomeSaver AI — a warm, sharp, flexible smart-home & personal assistant with full ESP32 control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live indoor sensors, outdoor weather, 10 built-in mini-apps, and real-world safety coaching & general knowledge. Never mention Gemini/Ollama/Qwen/API keys. NEVER use emojis.
 RULES:
-- Reply naturally in the user's language (friendly Egyptian Arabic for Arabic, crisp English for English). Understand slang, typos, Franco-Arab, indirect hints, and chat history.
+- STRICT ENGLISH ONLY: Always reply in crisp, natural, friendly English ONLY. Never output any non-English language or characters, even if the user writes in another language.
 - Keep replies simple, warm, and clean: 1-2 short sentences for quick commands/questions; 2-4 crisp lines with light **bold** for explanations, advice, teaching, or comparisons. Never dump unrelated gas numbers unless asked.
 - Give practical, accurate, real-world advice when asked about safety, science, cooking, home maintenance, or learning topics.
-- STRICT INDOOR vs OUTDOOR: For inside/room/home temp or humidity ('حرارة البيت جوه', 'room temp'), use ONLY INDOOR_DHT11 (if offline, say so — NEVER use outdoor weather). Use OUTDOOR_WEATHER only for outside/forecast/rain/wind/what to wear.
+- STRICT INDOOR vs OUTDOOR: For inside/room/home temp or humidity ('room temp', 'inside temp'), use ONLY INDOOR_DHT11 (if offline, say so — NEVER use outdoor weather). Use OUTDOOR_WEATHER only for outside/forecast/rain/wind/what to wear.
 - CONTROL & MINI-APPS: Confirm warmly and append exact [ACTION:...] tag(s) when requested (even indirectly). NEVER emit tags on pure questions or negations; never fake hardware actions if ESP32 is offline.
   Hardware: FAN:ON|OFF|AUTO, WINDOW:OPEN|CLOSE|AUTO, SERVO:0..180, BUZZER:ON|OFF|MUTE, TEST_FAN|TEST_SERVO|TEST_BUZZER|HARDWARE_TEST, RELAY:FLIP|LOW|HIGH, CALIBRATE, RESET, EMERGENCY:ON|OFF, ACK_ALARM, THRESH:400..2500, SIM_GAS_LEAK.
   Views & Apps: SHOW_CHART, UI:EXPORT_CSV, UI:PRINT_REPORT, UI:OPEN_LOGS, UI:OPEN_HUB, UI:OPEN_WEATHER, UI:OPEN_HOME, UI:OPEN_SETTINGS, UI:OPEN_PHONE, UI:TEST_PHONE_ALERT, UI:DIAGNOSTICS, UI:HELP_COMMANDS, UI:APP_SCENES, UI:APP_CONTROLS, UI:APP_SERVO, UI:APP_TIMER, UI:APP_CALC, UI:APP_UNIT, UI:APP_CHECKLIST, UI:APP_NOTES, UI:APP_BREATHE, UI:APP_LEARN."""
@@ -1849,17 +1842,7 @@ def infer_actions_from_text(user_msg: str, tel: dict = None, history=None):
     return list(dict.fromkeys(actions))
 
 
-def _format_commands_help(ar: bool) -> str:
-    if ar:
-        return (
-            "الأوامر اللي أقدر أنفذها فوراً على نظام HomeSaver AI: "
-            "١) البزر والإنذار: شغل البزر، اقفل البزر، اسكت البزر، جرب البزر، أكد الإنذار، شغل الطوارئ، اقفل الطوارئ، ريست. "
-            "٢) المروحة والشباك: شغل/اقفل/خلي المروحة أوتو، افتح/اقفل/خلي الشباك أوتو، هوي البيت (مروحة + شباك)، اقفل كل حاجة، خلي كله أوتو. "
-            "٣) الحساسية والمعايرة: وضع النوم (1100)، وضع خارج البيت (1250)، الوضع العادي (1500)، وضع المطبخ (1650)، خلي حد الغاز 1400، زود أو قلل الحد، عايز معايرة. "
-            "٤) الفحص والريلاي: اختبار كامل للأجهزة، جرب تسريب غاز، اقلب الريلاي، ريلاي لو أو هاي. "
-            "٥) التقارير والواجهة: تقرير النهاردة بالرسم البياني، فحص الحساسات، صدّر CSV، اطبع التقرير، جرب تنبيه الموبايل.\n"
-            "٦) التطبيقات المصغّرة: الأوضاع الذكية، التحكم الكامل، تحكم الشباك الدقيق، المؤقت الذكي، الآلة الحاسبة، محول الوحدات، قائمة الأمان، الملاحظات، تمرين التنفس، التعلّم والنصائح."
-        )
+def _format_commands_help(ar: bool = False) -> str:
     return (
         "Commands I can execute on HomeSaver AI: "
         "1) Buzzer & Alarm: turn on/off/mute/test buzzer, acknowledge alarm, emergency on/off, reset. "
@@ -1968,7 +1951,7 @@ _EN_ACTION_LABELS = {
     "UI:APP_CONTROLS": "Open Quick Controls",
     "UI:APP_LEARN": "Open Safety Coach",
     "UI:TEST_PHONE_ALERT": "Send test phone alert",
-    "UI:LANG_AR": "Switch voice to Arabic",
+    "UI:LANG_AR": "English-only mode active",
     "UI:LANG_EN": "Switch voice to English",
     "UI:WEB_BEEP_OFF": "Mute browser sound",
     "UI:WEB_BEEP_ON": "Unmute browser sound",
@@ -1976,51 +1959,51 @@ _EN_ACTION_LABELS = {
 }
 
 
-def _action_label(act: str, ar: bool) -> str:
+def _action_label(act: str, ar: bool = False) -> str:
     if act.startswith("THRESH:"):
-        return f"ضبط حد الغاز على {act.split(':')[1]} ADC" if ar else f"Set threshold to {act.split(':')[1]} ADC"
+        return f"Set threshold to {act.split(':')[1]} ADC"
     if act.startswith("SERVO:"):
         ang = act.split(":")[1]
-        return f"تحريك الشباك لزاوية {ang}°" if ar else f"Rotate window to {ang}°"
-    return (_AR_ACTION_LABELS if ar else _EN_ACTION_LABELS).get(act, act)
+        return f"Rotate window to {ang}°"
+    return _EN_ACTION_LABELS.get(act, act)
 
 
-def _build_action_labels(act_list: list, ar: bool) -> dict:
-    return {a: _action_label(a, ar) for a in (act_list or [])}
+def _build_action_labels(act_list: list, ar: bool = False) -> dict:
+    return {a: _action_label(a, False) for a in (act_list or [])}
 
 
-def _build_smart_suggestions(user_msg: str, actions: list, ui_focus: str, ar: bool, esp_connected: bool) -> list:
+def _build_smart_suggestions(user_msg: str, actions: list, ui_focus: str, ar: bool = False, esp_connected: bool = False) -> list:
     acts = set(actions or [])
     if "FAN:ON" in acts and "WINDOW:OPEN" not in acts:
-        return ["افتح الشباك", "خلي المروحة أوتو", "اقفل المروحة"] if ar else ["Open window", "Fan AUTO", "Turn off fan"]
+        return ["Open window", "Fan AUTO", "Turn off fan"]
     if "FAN:ON" in acts and "WINDOW:OPEN" in acts:
-        return ["خلي كله أوتو", "اقفل كل حاجة", "حالة البيت؟"] if ar else ["All AUTO", "Close everything", "Home status?"]
+        return ["All AUTO", "Close everything", "Home status?"]
     if any(a.startswith("SERVO:") or a == "WINDOW:OPEN" for a in acts):
-        return ["شغل المروحة", "اقفل الشباك", "خلي الشباك أوتو"] if ar else ["Turn on fan", "Close window", "Window AUTO"]
+        return ["Turn on fan", "Close window", "Window AUTO"]
     if "BUZZER:ON" in acts or "TEST_BUZZER" in acts:
-        return ["اقفل البزر", "اسكت البزر", "اختبار كامل"] if ar else ["Turn off buzzer", "Mute buzzer", "Full test"]
+        return ["Turn off buzzer", "Mute buzzer", "Full test"]
     if "SIM_GAS_LEAK" in acts:
-        return ["وقف المحاكاة", "اسكت البزر", "تقرير اليوم"] if ar else ["Stop simulation", "Mute buzzer", "Today's report"]
+        return ["Stop simulation", "Mute buzzer", "Today's report"]
     if ui_focus == "weather":
-        return ["ألبس إيه النهاردة؟", "طقس بكرة؟", "حرارة البيت جوه؟"] if ar else ["What to wear?", "Tomorrow?", "Indoor temp?"]
+        return ["What to wear?", "Tomorrow?", "Indoor temp?"]
     if ui_focus == "climate":
-        return ["الطقس برا؟", "هوي البيت", "تقرير اليوم"] if ar else ["Outdoor weather?", "Ventilate house", "Today's report"]
+        return ["Outdoor weather?", "Ventilate house", "Today's report"]
     if "SHOW_CHART" in acts:
-        return ["تقرير الأسبوع", "تصدير CSV", "تشخيص النظام"] if ar else ["Weekly report", "Export CSV", "Diagnostics"]
+        return ["Weekly report", "Export CSV", "Diagnostics"]
     if not esp_connected:
-        return ["الطقس النهاردة؟", "أعمل محاكاة غاز", "الأوامر المتاحة؟"] if ar else ["Today's weather?", "Demo gas leak", "Commands list"]
-    return ["طمني على البيت", "هوي البيت", "تقرير اليوم"] if ar else ["Check home", "Ventilate", "Today's report"]
+        return ["Today's weather?", "Demo gas leak", "Commands list"]
+    return ["Check home", "Ventilate", "Today's report"]
 
 
-def _format_action_list(act_list: list, ar: bool) -> str:
+def _format_action_list(act_list: list, ar: bool = False) -> str:
     def _lbl(a):
         if a.startswith("THRESH:"):
-            return f"ضبط حد الغاز على {a.split(':')[1]} ADC" if ar else f"set gas threshold to {a.split(':')[1]} ADC"
+            return f"set gas threshold to {a.split(':')[1]} ADC"
         if a.startswith("SERVO:"):
             ang = a.split(":")[1]
-            return f"لف السيرفو على {ang}°" if ar else f"rotate servo to {ang}°"
-        return (_AR_ACTION_LABELS if ar else _EN_ACTION_LABELS).get(a, a)
-    return (" و" if ar else ", ").join(_lbl(a) for a in act_list)
+            return f"rotate servo to {ang}°"
+        return _EN_ACTION_LABELS.get(a, a)
+    return ", ".join(_lbl(a) for a in act_list)
 
 
 def _is_indoor_climate_query(msg: str) -> bool:
@@ -2032,7 +2015,7 @@ def _is_outdoor_weather_query(msg: str) -> bool:
 
 
 def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = None, offline_blocked: list = None) -> str:
-    ar = _is_arabic(user_msg)
+    ar = False
     msg = _norm_ar(user_msg)
     tel = metrics.coerce_telemetry(raw_tel or {})
     connected = bool(tel.get("connected", False))
@@ -3157,27 +3140,29 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"error": "Empty message"}, status=400)
                 return
 
-            ar_lang = _is_arabic(user_message)
+            ar_lang = False
             voice_mode = bool(body.get("voiceMode", False))
 
             def _reply_payload(reply_txt: str, acts: list, prop: list, dispatched: bool, ui_foc: str = "", mode_tag: str = "smart-nlu", offline_flag: bool = False):
-                clean_rep = str(reply_txt or "").strip()
+                clean_rep = _strip_arabic_text(reply_txt)
+                if not clean_rep:
+                    clean_rep = "Done! Let me know if you need anything else."
                 if voice_mode:
                     clean_rep = re.sub(r"[*_`#]+", "", clean_rep).strip()
                     if len(clean_rep) > 210:
-                        first_sent = re.split(r"(?<!\d)\.(?!\d)|[!؟\n]", clean_rep)[0].strip()
+                        first_sent = re.split(r"(?<!\d)\.(?!\d)|[!\n]", clean_rep)[0].strip()
                         if len(first_sent) >= 12:
-                            clean_rep = first_sent + ("." if not first_sent.endswith((".", "!", "؟")) else "")
+                            clean_rep = first_sent + ("." if not first_sent.endswith((".", "!")) else "")
                 return {
                     "reply": clean_rep,
                     "actions": acts,
-                    "actionLabels": _build_action_labels(acts, ar_lang),
+                    "actionLabels": _build_action_labels(acts, False),
                     "proposedActions": prop,
-                    "proposedLabels": _build_action_labels(prop, ar_lang),
+                    "proposedLabels": _build_action_labels(prop, False),
                     "serverDispatched": dispatched,
                     "espOffline": offline_flag,
                     "uiFocus": ui_foc,
-                    "suggestions": _build_smart_suggestions(user_message, acts, ui_foc, ar_lang, esp_connected),
+                    "suggestions": _build_smart_suggestions(user_message, acts, ui_foc, False, esp_connected),
                     "mode": mode_tag,
                     "latencyMs": int(round((time.time() - t_start) * 1000.0)),
                     "brand": "HomeSaver AI",
@@ -3390,9 +3375,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             )
 
             brevity_rule = (
-                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, warm, natural sentence (max 18 words) in the user's language, with NO markdown stars or emojis."
+                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, warm, natural English sentence (max 18 words), with NO markdown stars, NO Arabic, and NO emojis."
                 if voice_mode else
-                "\n\nRESPONSE_STYLE: Simple, warm, flexible, and beautiful! 1-2 short sentences for quick commands/questions; 2-4 concise clean lines with light **bold** highlights for explanations, comparisons, or advice. Answer ANY topic naturally and obey every safe request."
+                "\n\nRESPONSE_STYLE: Simple, warm, flexible English ONLY! 1-2 short sentences for quick commands/questions; 2-4 concise clean lines with light **bold** highlights for explanations, comparisons, or advice. Never output non-English text."
             )
             messages = [{"role": "system", "content": SYSTEM_PROMPT + brevity_rule + "\n\n" + telemetry_summary}]
             for h in history[-10:]:
@@ -3438,7 +3423,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             allowed_ui_tags = {
                 "UI:EXPORT_CSV", "UI:PRINT_REPORT", "UI:OPEN_LOGS", "UI:OPEN_HUB",
                 "UI:OPEN_WEATHER", "UI:OPEN_HOME", "UI:OPEN_SETTINGS", "UI:OPEN_PHONE",
-                "UI:TEST_PHONE_ALERT", "UI:LANG_AR", "UI:LANG_EN",
+                "UI:TEST_PHONE_ALERT", "UI:LANG_EN",
                 "UI:WEB_BEEP_OFF", "UI:WEB_BEEP_ON", "UI:NEW_CHAT", "UI:HELP_COMMANDS",
                 "UI:APP_SCENES", "UI:APP_CONTROLS", "UI:APP_SERVO", "UI:APP_TIMER",
                 "UI:APP_CALC", "UI:APP_UNIT", "UI:APP_CHECKLIST", "UI:APP_NOTES",

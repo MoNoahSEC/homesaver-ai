@@ -320,7 +320,7 @@ VOCAB = {
         "المكان", "المطبخ", "مطبخ", "الموتبخ", "الصاله", "صاله", "الريسبشن", "هنا", "عندي", "عندنا", "حساس", "الحساس", "السنسور", "سنسور", "سنسر",
     ],
     "outdoor": [
-        "outside", "outdoor", "outdoors", "weather", "wether", "waether", "forecast", "forcast", "cairo", "city", "street",
+        "outside", "outdoor", "outdoors", "weather", "wether", "waether", "forecast", "forcast", "city", "street",
         "rain", "raining", "wind", "windy", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
         "tomorrow", "tmrw", "weekly", "week", "7 day", "wear", "outfit", "jacket", "coat", "umbrella", "go out", "going out", "sunny", "cloudy",
         "برا", "بره", "خارج", "بالخارج", "الشارع", "الطقس", "طقس", "الطكس", "التقس", "النشره", "نشره", "توقعات", "التوقعات",

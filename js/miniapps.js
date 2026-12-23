@@ -1,4 +1,4 @@
-/* HomeSaver AI — 10 Cohesive Pastel Mini-Apps Suite (Zero Emojis · Crisp Custom SVG Icons)
+/* HomeSaver AI — 10 Cohesive Pastel Mini-Apps Suite (English-Only · Zero Emojis · Crisp Custom SVG Icons)
  * Zero external dependencies, XSS-safe, localStorage-persisted, voice/AI & shortcut launchable.
  */
 (() => {
@@ -6,11 +6,12 @@
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   const $ = (id) => document.getElementById(id);
-  const isAr = () => {
+  const getEmergencyNumber = () => {
     try {
-      return (localStorage.getItem("homesaver_ai_lang") || "ar-EG").startsWith("ar");
+      const raw = String(localStorage.getItem("hs_emergency_number") || "112").replace(/[^\d+*#]/g, "").slice(0, 20);
+      return raw || "112";
     } catch (_) {
-      return true;
+      return "112";
     }
   };
 
@@ -70,72 +71,54 @@
   const LESSONS = [
     {
       id: "l1",
-      tagEn: "EMERGENCY", tagAr: "طوارئ",
-      titleEn: "What to do immediately if you smell gas",
-      titleAr: "تعمل إيه فوراً لو شمّيت ريحة غاز؟",
-      bodyEn: "1) Close the main gas valve or cylinder. 2) Open windows and doors for cross-ventilation. 3) NEVER flip light switches, unplug devices, or ignite matches. 4) Step outside and call the gas emergency line.",
-      bodyAr: "١) اقفل محبس الغاز الرئيسي فوراً. ٢) افتح الشبابيك والأبواب للتهوية. ٣) ممنوع تشغّل أو تطفي أي مفتاح كهرباء أو تولّع نار. ٤) اخرج برا واتصل بطوارئ الغاز.",
+      tag: "EMERGENCY",
+      title: "What to do immediately if you smell gas",
+      body: "1) Close the main gas valve or cylinder. 2) Open windows and doors for cross-ventilation. 3) NEVER flip light switches, unplug devices, or ignite matches. 4) Step outside and call your emergency line.",
     },
     {
       id: "l2",
-      tagEn: "SCIENCE", tagAr: "معلومة مهمة",
-      titleEn: "Natural Gas vs. LPG Cylinder placement",
-      titleAr: "الفرق بين الغاز الطبيعي وأنبوبة البوتاجاز",
-      bodyEn: "Natural gas (methane) is lighter than air and rises toward the ceiling — mount sensors high. LPG (butane/propane) is heavier than air and pools near the floor — mount sensors 30 cm above the floor.",
-      bodyAr: "الغاز الطبيعي أخف من الهواء وبيطلع لفوق (ركّب الحساس عالي). أنبوبة البوتاجاز أثقل من الهواء وبتتجمع تحت (ركّب الحساس على ارتفاع 30 سم من الأرض).",
+      tag: "SCIENCE",
+      title: "Natural Gas vs. LPG Cylinder placement",
+      body: "Natural gas (methane) is lighter than air and rises toward the ceiling — mount sensors high. LPG (butane/propane) is heavier than air and pools near the floor — mount sensors 30 cm above the floor.",
     },
     {
       id: "l3",
-      tagEn: "HARDWARE", tagAr: "الهاردوير",
-      titleEn: "Why MQ gas sensors need warm-up & calibration",
-      titleAr: "ليه حساس الغاز محتاج تسخين ومعايرة؟",
-      bodyEn: "MQ sensors contain an internal heater element. Allow 1–2 minutes after power-on in clean air before trusting readings, and run Calibrate whenever you move the sensor to a new room.",
-      bodyAr: "حساسات MQ فيها سخان داخلي. استنى دقيقة إلى دقيقتين بعد التشغيل في هوا نضيف قبل الاعتماد على القراءة، واعمل معايرة لو نقلت الحساس لمكان جديد.",
+      tag: "HARDWARE",
+      title: "Why MQ gas sensors need warm-up & calibration",
+      body: "MQ sensors contain an internal heater element. Allow 1–2 minutes after power-on in clean air before trusting readings, and run Calibrate whenever you move the sensor to a new room.",
     },
     {
       id: "l4",
-      tagEn: "COMFORT", tagAr: "المناخ",
-      titleEn: "Ideal indoor temperature & humidity range",
-      titleAr: "أفضل درجة حرارة ورطوبة جوه البيت",
-      bodyEn: "Most homes feel best at 20–25°C with 40–60% relative humidity. Above 65% encourages mold and stuffiness; below 35% dries skin and airways. Pair DHT11 readings with ventilation for fresh air.",
-      bodyAr: "أريح جو للبيت هو 20–25°C مع رطوبة 40–60%. لو الرطوبة عدّت 65% المكان بيكتم ويشجع العفن، ولو قلت عن 35% بتسبب جفاف.",
+      tag: "COMFORT",
+      title: "Ideal indoor temperature & humidity range",
+      body: "Most homes feel best at 20–25°C with 40–60% relative humidity. Above 65% encourages mold and stuffiness; below 35% dries skin and airways. Pair DHT11 readings with ventilation for fresh air.",
     },
     {
       id: "l5",
-      tagEn: "SAFETY", tagAr: "الأمان الذكي",
-      titleEn: "How HomeSaver Alarm Interlocks protect you",
-      titleAr: "إزاي نظام الحماية (Interlocks) بيحميك وقت الإنذار؟",
-      bodyEn: "During an active gas alarm, HomeSaver blocks automatic requests that close the window, turn off the exhaust fan, raise the threshold, or silence safety permanently — only a temporary 30s mute or manual confirmation is allowed.",
-      bodyAr: "أثناء وجود إنذار غاز نشط، النظام بيمنع تلقائياً أي أمر يقفل الشباك أو يطفي المروحة أو يرفع حد الإنذار — مسموح فقط كتم مؤقت 30 ثانية أو تأكيد يدوي.",
+      tag: "SAFETY",
+      title: "How HomeSaver Alarm Interlocks protect you",
+      body: "During an active gas alarm, HomeSaver blocks automatic requests that close the window, turn off the exhaust fan, raise the threshold, or silence safety permanently — only a temporary 30s mute or manual confirmation is allowed.",
     },
     {
       id: "l6",
-      tagEn: "HOTLINES", tagAr: "أرقام الطوارئ",
-      titleEn: "Egypt Emergency Hotlines",
-      titleAr: "أرقام الطوارئ في مصر",
-      bodyEn: "Gas Emergency: 129 | Civil Defense & Fire: 180 | Ambulance: 123 | Police: 122 | Electricity Emergency: 121. Save these in your phone favorites.",
-      bodyAr: "طوارئ الغاز: 129 | المطافئ والدفاع المدني: 180 | الإسعاف: 123 | الشرطة: 122 | طوارئ الكهرباء: 121. احفظهم في المفضلة على تليفونك.",
+      tag: "HOTLINES",
+      title: "Quick Emergency Dial Setup",
+      body: "Open Settings > Safety Mode to configure your local emergency number (default: 112 international emergency). Every critical danger alert lets you dial immediately with one tap.",
     },
   ];
 
   const QUIZ_ITEMS = [
     {
-      qEn: "If you smell gas at night, what should you NEVER do?",
-      qAr: "لو شمّيت ريحة غاز بالليل، إيه أكتر حاجة ممنوع تعملها؟",
-      optsEn: ["Open a window", "Flip the light switch", "Close the gas valve"],
-      optsAr: ["تفتح الشباك", "تشغّل زرار النور", "تقفل محبس الغاز"],
+      q: "If you smell gas at night, what should you NEVER do?",
+      opts: ["Open a window", "Flip the light switch", "Close the gas valve"],
       correct: 1,
-      expEn: "Light switches create tiny electrical sparks that can ignite trapped gas.",
-      expAr: "مفتاح النور بيعمل شرارة كهربائية صغيرة ممكن تولّع الغاز المتجمع.",
+      exp: "Light switches create tiny electrical sparks that can ignite trapped gas.",
     },
     {
-      qEn: "Where should an LPG cylinder sensor be mounted?",
-      qAr: "فين أفضل مكان لتركيب حساس أنبوبة البوتاجاز؟",
-      optsEn: ["Near the ceiling", "30 cm above the floor", "Inside a sealed cabinet"],
-      optsAr: ["قريب من السقف", "على ارتفاع 30 سم من الأرض", "جوه دولاب مقفول"],
+      q: "Where should an LPG cylinder sensor be mounted?",
+      opts: ["Near the ceiling", "30 cm above the floor", "Inside a sealed cabinet"],
       correct: 1,
-      expEn: "LPG is heavier than air and sinks close to the floor.",
-      expAr: "غاز البوتاجاز أثقل من الهواء وبينزل يتجمع قريب من الأرض.",
+      exp: "LPG is heavier than air and sinks close to the floor.",
     },
   ];
 
@@ -215,12 +198,11 @@
     const tagEl = $("dailyTipTag");
     if (!titleEl || !bodyEl) return;
     const tip = LESSONS[dailyTipIdx % LESSONS.length];
-    const ar = isAr();
-    if (tagEl) tagEl.textContent = ar ? tip.tagAr : tip.tagEn;
-    titleEl.textContent = ar ? tip.titleAr : tip.titleEn;
-    bodyEl.textContent = ar ? tip.bodyAr : tip.bodyEn;
+    if (tagEl) tagEl.textContent = tip.tag;
+    titleEl.textContent = tip.title;
+    bodyEl.textContent = tip.body;
     const card = $("dailyTipCard");
-    if (card) card.dir = ar ? "rtl" : "ltr";
+    if (card) card.dir = "ltr";
   }
 
   function updateStripBadges() {
@@ -279,29 +261,28 @@
   }
 
   const META = {
-    scenes: { titleEn: "Smart Scenes", titleAr: "الأوضاع الذكية", subEn: "One-tap multi-device lifestyles", subAr: "تشغيل عدة أجهزة بضغطة واحدة", theme: "peach" },
-    controls: { titleEn: "Quick Controls", titleAr: "التحكم الكامل", subEn: "Full ESP32 console & sensitivity slider", subAr: "كل تحكمات الأجهزة وحساسية الغاز", theme: "teal" },
-    servo: { titleEn: "Window Dial", titleAr: "الشباك الدقيق", subEn: "Exact 0–180° servo shutter control", subAr: "تحكم دقيق في زاوية السيرفو 0–180°", theme: "lavender" },
-    timer: { titleEn: "Smart Timer", titleAr: "المؤقت الذكي", subEn: "Countdown with optional home automation", subAr: "عداد تنازلي مع تنفيذ أمر تلقائي", theme: "teal" },
-    calc: { titleEn: "Calculator", titleAr: "الآلة الحاسبة", subEn: "Fast pastel calculator with copy", subAr: "حاسبة سريعة وجميلة مع النسخ", theme: "blue" },
-    unit: { titleEn: "Unit Converter", titleAr: "محول الوحدات", subEn: "Temp, Gas ADC/ppm, Length, Weight & Time", subAr: "تحويل الحرارة والغاز والطول والوزن والوقت", theme: "sand" },
-    checklist: { titleEn: "Safety List", titleAr: "قائمة الأمان", subEn: "Daily stove, gas & sensor habits", subAr: "فحص الأمان اليومي للبيت والحساسات", theme: "olive" },
-    notes: { titleEn: "Quick Notes", titleAr: "الملاحظات السريعة", subEn: "Reminders, phone numbers & gas logs", subAr: "ملاحظاتك وتذكيراتك المحفوظة", theme: "gold" },
-    breathe: { titleEn: "Calm Breath", titleAr: "تنفس وهدوء", subEn: "Guided organic orb breathing coach", subAr: "تمرين تنفس هادئ مع كرة HomeSaver", theme: "rose" },
-    learn: { titleEn: "Safety Coach", titleAr: "التعلّم والنصايح", subEn: "Real safety lessons, quiz & Egypt hotlines", subAr: "دروس حقيقية، اختبار سريع وأرقام الطوارئ", theme: "olive" },
+    scenes: { title: "Smart Scenes", sub: "One-tap multi-device lifestyles", theme: "peach" },
+    controls: { title: "Quick Controls", sub: "Full ESP32 console & sensitivity slider", theme: "teal" },
+    servo: { title: "Window Dial", sub: "Exact 0–180° servo shutter control", theme: "lavender" },
+    timer: { title: "Smart Timer", sub: "Countdown with optional home automation", theme: "teal" },
+    calc: { title: "Calculator", sub: "Fast pastel calculator with copy", theme: "blue" },
+    unit: { title: "Unit Converter", sub: "Temp, Gas ADC/ppm, Length, Weight & Time", theme: "sand" },
+    checklist: { title: "Safety List", sub: "Daily stove, gas & sensor habits", theme: "olive" },
+    notes: { title: "Quick Notes", sub: "Reminders, phone numbers & gas logs", theme: "gold" },
+    breathe: { title: "Calm Breath", sub: "Guided organic orb breathing coach", theme: "rose" },
+    learn: { title: "Safety Coach", sub: "Real safety lessons, quiz & emergency dial", theme: "olive" },
   };
 
   function renderScenes(body) {
-    const ar = isAr();
     const scenes = [
-      { ic: ICONS.wind, name: ar ? "تهوية كاملة" : "Max Vent", desc: ar ? "مروحة ON + شباك 90°" : "Fan ON + Window 90°", cmds: ["FAN:ON", "WINDOW:OPEN"], cls: "peach" },
-      { ic: ICONS.flame, name: ar ? "وضع الطبخ" : "Cooking", desc: ar ? "حد 1650 + مروحة AUTO" : "Thresh 1650 + Fan AUTO", cmds: ["THRESH:1650", "FAN:AUTO"], cls: "sand" },
-      { ic: ICONS.moon, name: ar ? "وضع النوم" : "Sleep Guard", desc: ar ? "حساسية عالية 1100 + AUTO" : "High Guard 1100 + AUTO", cmds: ["THRESH:1100", "FAN:AUTO", "WINDOW:AUTO"], cls: "lavender" },
-      { ic: ICONS.shield, name: ar ? "خارج البيت" : "Away Shield", desc: ar ? "حماية 1250 + AUTO" : "Shield 1250 + AUTO", cmds: ["THRESH:1250", "FAN:AUTO", "WINDOW:AUTO"], cls: "blue" },
-      { ic: ICONS.sparkles, name: ar ? "الوضع الذكي" : "All Auto", desc: ar ? "كل الأجهزة أوتوماتيك" : "Fan & Window AUTO", cmds: ["THRESH:1500", "FAN:AUTO", "WINDOW:AUTO"], cls: "olive" },
-      { ic: ICONS.mute, name: ar ? "هدوء تام" : "Quiet Mode", desc: ar ? "كتم البزر 30 ثانية" : "Mute buzzer safely", cmds: ["BUZZER:MUTE"], cls: "teal" },
-      { ic: ICONS.lock, name: ar ? "إغلاق الكل" : "Close All", desc: ar ? "مروحة OFF + شباك 0°" : "Fan OFF + Window 0°", cmds: ["FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"], cls: "gold" },
-      { ic: ICONS.checkCircle, name: ar ? "فحص شامل" : "Self Test", desc: ar ? "اختبار بزر + مروحة + شباك" : "Buzzer → Fan → Servo", cmds: ["HARDWARE_TEST"], cls: "rose" },
+      { ic: ICONS.wind, name: "Max Vent", desc: "Fan ON + Window 90°", cmds: ["FAN:ON", "WINDOW:OPEN"], cls: "peach" },
+      { ic: ICONS.flame, name: "Cooking", desc: "Thresh 1650 + Fan AUTO", cmds: ["THRESH:1650", "FAN:AUTO"], cls: "sand" },
+      { ic: ICONS.moon, name: "Sleep Guard", desc: "High Guard 1100 + AUTO", cmds: ["THRESH:1100", "FAN:AUTO", "WINDOW:AUTO"], cls: "lavender" },
+      { ic: ICONS.shield, name: "Away Shield", desc: "Shield 1250 + AUTO", cmds: ["THRESH:1250", "FAN:AUTO", "WINDOW:AUTO"], cls: "blue" },
+      { ic: ICONS.sparkles, name: "All Auto", desc: "Fan & Window AUTO", cmds: ["THRESH:1500", "FAN:AUTO", "WINDOW:AUTO"], cls: "olive" },
+      { ic: ICONS.mute, name: "Quiet Mode", desc: "Mute buzzer safely", cmds: ["BUZZER:MUTE"], cls: "teal" },
+      { ic: ICONS.lock, name: "Close All", desc: "Fan OFF + Window 0°", cmds: ["FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"], cls: "gold" },
+      { ic: ICONS.checkCircle, name: "Self Test", desc: "Buzzer → Fan → Servo", cmds: ["HARDWARE_TEST"], cls: "rose" },
     ];
     body.innerHTML = `<div class="ma-scenes-grid">${scenes.map((s, i) => `
       <button type="button" class="ma-scene-btn ma-tint-${s.cls}" data-sidx="${i}">
@@ -314,55 +295,54 @@
       btn.addEventListener("click", () => {
         const sc = scenes[Number(btn.dataset.sidx)];
         execHw(sc.cmds);
-        showToast(ar ? `تم تشغيل: ${sc.name}` : `Activated: ${sc.name}`);
+        showToast(`Activated: ${sc.name}`);
       });
     });
   }
 
   function renderControls(body) {
-    const ar = isAr();
     const curTh = (window.state && window.state.thresh) ? Number(window.state.thresh) : 1500;
     body.innerHTML = `
       <div class="ma-ctrl-stack">
         <div class="ma-ctrl-group">
-          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.fan}</span><span>${ar ? "المروحة (GPIO 26)" : "Exhaust Fan (GPIO 26)"}</span></div>
+          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.fan}</span><span>Exhaust Fan (GPIO 26)</span></div>
           <div class="ma-ctrl-row">
             <button type="button" class="ma-pill-chip" data-cmd="FAN:ON">ON</button>
             <button type="button" class="ma-pill-chip" data-cmd="FAN:OFF">OFF</button>
             <button type="button" class="ma-pill-chip" data-cmd="FAN:AUTO">AUTO</button>
-            <button type="button" class="ma-pill-chip" data-cmd="TEST_FAN">${ar ? "اختبار" : "Test"}</button>
+            <button type="button" class="ma-pill-chip" data-cmd="TEST_FAN">Test</button>
           </div>
         </div>
         <div class="ma-ctrl-group">
-          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.window}</span><span>${ar ? "الشباك / السيرفو (GPIO 27)" : "Window Servo (GPIO 27)"}</span></div>
+          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.window}</span><span>Window Servo (GPIO 27)</span></div>
           <div class="ma-ctrl-row">
-            <button type="button" class="ma-pill-chip" data-cmd="WINDOW:OPEN">${ar ? "فتح" : "Open"}</button>
-            <button type="button" class="ma-pill-chip" data-cmd="WINDOW:CLOSE">${ar ? "قفل" : "Close"}</button>
+            <button type="button" class="ma-pill-chip" data-cmd="WINDOW:OPEN">Open</button>
+            <button type="button" class="ma-pill-chip" data-cmd="WINDOW:CLOSE">Close</button>
             <button type="button" class="ma-pill-chip" data-cmd="WINDOW:AUTO">AUTO</button>
-            <button type="button" class="ma-pill-chip" data-cmd="TEST_SERVO">${ar ? "اختبار" : "Test"}</button>
+            <button type="button" class="ma-pill-chip" data-cmd="TEST_SERVO">Test</button>
           </div>
         </div>
         <div class="ma-ctrl-group">
-          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.bell}</span><span>${ar ? "البزر والإنذار (GPIO 25)" : "Buzzer & Alarm (GPIO 25)"}</span></div>
+          <div class="ma-ctrl-label"><span class="hs-inline-ic">${ICONS.bell}</span><span>Buzzer &amp; Alarm (GPIO 25)</span></div>
           <div class="ma-ctrl-row">
             <button type="button" class="ma-pill-chip" data-cmd="BUZZER:ON">ON</button>
-            <button type="button" class="ma-pill-chip" data-cmd="BUZZER:MUTE">${ar ? "كتم 30ث" : "Mute 30s"}</button>
+            <button type="button" class="ma-pill-chip" data-cmd="BUZZER:MUTE">Mute 30s</button>
             <button type="button" class="ma-pill-chip" data-cmd="BUZZER:OFF">OFF</button>
-            <button type="button" class="ma-pill-chip" data-cmd="TEST_BUZZER">${ar ? "اختبار" : "Test"}</button>
+            <button type="button" class="ma-pill-chip" data-cmd="TEST_BUZZER">Test</button>
           </div>
         </div>
         <div class="ma-ctrl-group">
-          <div class="ma-ctrl-label"><span>${ar ? "حد إنذار الغاز" : "Gas Threshold"}</span><strong id="maCtrlThVal">${curTh} ADC</strong></div>
+          <div class="ma-ctrl-label"><span>Gas Threshold</span><strong id="maCtrlThVal">${curTh} ADC</strong></div>
           <input class="ma-slider" id="maCtrlThSlider" type="range" min="400" max="2500" step="50" value="${curTh}" />
           <div class="ma-btn-pair">
-            <button type="button" class="pill-btn plum" id="maCtrlThApply">${ar ? "تطبيق الحد" : "Apply Threshold"}</button>
-            <button type="button" class="pill-btn" data-cmd="CALIBRATE">${ar ? "معايرة" : "Calibrate"}</button>
+            <button type="button" class="pill-btn plum" id="maCtrlThApply">Apply Threshold</button>
+            <button type="button" class="pill-btn" data-cmd="CALIBRATE">Calibrate</button>
           </div>
         </div>
         <div class="ma-ctrl-row" style="justify-content:space-between">
-          <button type="button" class="pill-btn" data-cmd="RELAY:FLIP">${ar ? "عكس الريلاي" : "Flip Relay"}</button>
-          <button type="button" class="pill-btn" data-cmd="ACK_ALARM">${ar ? "تأكيد الإنذار" : "Ack Alarm"}</button>
-          <button type="button" class="pill-btn danger" data-cmd="RESET">${ar ? "إعادة ضبط" : "Reset"}</button>
+          <button type="button" class="pill-btn" data-cmd="RELAY:FLIP">Flip Relay</button>
+          <button type="button" class="pill-btn" data-cmd="ACK_ALARM">Ack Alarm</button>
+          <button type="button" class="pill-btn danger" data-cmd="RESET">Reset</button>
         </div>
       </div>
     `;
@@ -373,7 +353,7 @@
     if ($("maCtrlThApply")) $("maCtrlThApply").addEventListener("click", () => {
       const v = slider ? slider.value : curTh;
       execHw([`THRESH:${v}`]);
-      showToast(ar ? `تم ضبط حد الغاز: ${v} ADC` : `Threshold set: ${v} ADC`);
+      showToast(`Threshold set: ${v} ADC`);
     });
     body.querySelectorAll("[data-cmd]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -384,7 +364,6 @@
   }
 
   function renderServo(body) {
-    const ar = isAr();
     const updateDial = (ang) => {
       servoAngle = Math.max(0, Math.min(180, Math.round(ang)));
       try { localStorage.setItem(STORE_SERVO, String(servoAngle)); } catch (_) {}
@@ -395,7 +374,7 @@
       if ($("maServoNeedle")) { $("maServoNeedle").setAttribute("x2", nx.toFixed(1)); $("maServoNeedle").setAttribute("y2", ny.toFixed(1)); }
       if ($("maServoKnob")) { $("maServoKnob").setAttribute("cx", nx.toFixed(1)); $("maServoKnob").setAttribute("cy", ny.toFixed(1)); }
       if ($("maServoReadout")) $("maServoReadout").textContent = `${servoAngle}°`;
-      if ($("maServoPct")) $("maServoPct").textContent = ar ? `نسبة الفتح ${pct}%` : `${pct}% open`;
+      if ($("maServoPct")) $("maServoPct").textContent = `${pct}% open`;
       if ($("maServoSlider") && Number($("maServoSlider").value) !== servoAngle) $("maServoSlider").value = String(servoAngle);
       updateStripBadges();
     };
@@ -413,8 +392,8 @@
         <input class="ma-slider" id="maServoSlider" type="range" min="0" max="180" step="1" value="${servoAngle}" />
         <div class="ma-chip-row">${[0, 30, 45, 90, 135, 180].map((d) => `<button type="button" class="ma-pill-chip" data-deg="${d}">${d}°</button>`).join("")}</div>
         <div class="ma-btn-pair">
-          <button type="button" class="pill-btn plum" id="maServoSendBtn">${ar ? "تنفيذ على الشباك" : "Apply Angle"}</button>
-          <button type="button" class="pill-btn" id="maServoAutoBtn">${ar ? "وضع AUTO" : "Set AUTO"}</button>
+          <button type="button" class="pill-btn plum" id="maServoSendBtn">Apply Angle</button>
+          <button type="button" class="pill-btn" id="maServoAutoBtn">Set AUTO</button>
         </div>
       </div>`;
     updateDial(servoAngle);
@@ -424,7 +403,7 @@
         const d = Number(b.dataset.deg);
         updateDial(d);
         execHw([`SERVO:${d}`]);
-        showToast(ar ? `تحريك الشباك إلى ${d}°` : `Window set to ${d}°`);
+        showToast(`Window set to ${d}°`);
       });
     });
     if ($("maServoSendBtn")) $("maServoSendBtn").addEventListener("click", () => { execHw([`SERVO:${servoAngle}`]); showToast(`SERVO:${servoAngle}°`); });
@@ -432,13 +411,12 @@
   }
 
   function renderTimer(body) {
-    const ar = isAr();
     const circ = 2 * Math.PI * 56;
     const syncUi = () => {
       const pct = timerState.totalSec > 0 ? timerState.remainSec / timerState.totalSec : 0;
       if ($("maTimerRing")) $("maTimerRing").style.strokeDashoffset = String(circ * (1 - pct));
       if ($("maTimerVal")) $("maTimerVal").textContent = fmtTimer(timerState.remainSec);
-      if ($("maTimerStartBtn")) $("maTimerStartBtn").textContent = timerState.running ? (ar ? "إيقاف مؤقت" : "Pause") : (ar ? "ابدأ" : "Start");
+      if ($("maTimerStartBtn")) $("maTimerStartBtn").textContent = timerState.running ? "Pause" : "Start";
       updateStripBadges();
     };
     body.innerHTML = `
@@ -453,18 +431,18 @@
         </div>
         <div class="ma-chip-row">${[60, 180, 300, 600, 900, 1800].map((s) => `<button type="button" class="ma-pill-chip" data-tsec="${s}">${Math.round(s / 60)}m</button>`).join("")}</div>
         <label class="ma-field-row">
-          <span>${ar ? "عند الانتهاء:" : "When done:"}</span>
+          <span>When done:</span>
           <select id="maTimerAction">
-            <option value="notify" ${timerState.endAction === "notify" ? "selected" : ""}>${ar ? "تنبيه صوتي فقط" : "Chime & Notify"}</option>
-            <option value="FAN:OFF" ${timerState.endAction === "FAN:OFF" ? "selected" : ""}>${ar ? "إيقاف المروحة" : "Turn OFF Fan"}</option>
-            <option value="WINDOW:CLOSE" ${timerState.endAction === "WINDOW:CLOSE" ? "selected" : ""}>${ar ? "قفل الشباك" : "Close Window"}</option>
-            <option value="VENT" ${timerState.endAction === "VENT" ? "selected" : ""}>${ar ? "تهوية كاملة" : "Ventilate Home"}</option>
-            <option value="BUZZER:MUTE" ${timerState.endAction === "BUZZER:MUTE" ? "selected" : ""}>${ar ? "كتم البزر" : "Mute Buzzer"}</option>
+            <option value="notify" ${timerState.endAction === "notify" ? "selected" : ""}>Chime &amp; Notify</option>
+            <option value="FAN:OFF" ${timerState.endAction === "FAN:OFF" ? "selected" : ""}>Turn OFF Fan</option>
+            <option value="WINDOW:CLOSE" ${timerState.endAction === "WINDOW:CLOSE" ? "selected" : ""}>Close Window</option>
+            <option value="VENT" ${timerState.endAction === "VENT" ? "selected" : ""}>Ventilate Home</option>
+            <option value="BUZZER:MUTE" ${timerState.endAction === "BUZZER:MUTE" ? "selected" : ""}>Mute Buzzer</option>
           </select>
         </label>
         <div class="ma-btn-pair">
-          <button type="button" class="pill-btn plum" id="maTimerStartBtn">${ar ? "ابدأ" : "Start"}</button>
-          <button type="button" class="pill-btn" id="maTimerResetBtn">${ar ? "تصفير" : "Reset"}</button>
+          <button type="button" class="pill-btn plum" id="maTimerStartBtn">Start</button>
+          <button type="button" class="pill-btn" id="maTimerResetBtn">Reset</button>
         </div>
       </div>`;
     syncUi();
@@ -492,7 +470,7 @@
           const act = timerState.endAction;
           if (act === "VENT") execHw(["FAN:ON", "WINDOW:OPEN"]);
           else if (act !== "notify") execHw([act]);
-          showToast(isAr() ? "انتهى المؤقت" : "Timer finished");
+          showToast("Timer finished");
         }
         if (activeApp === "timer") syncUi();
         else updateStripBadges();
@@ -508,7 +486,6 @@
   }
 
   function renderCalc(body) {
-    const ar = isAr();
     const keys = [
       ["C", "op"], ["DEL", "op"], ["%", "op"], ["÷", "accent"],
       ["7", ""], ["8", ""], ["9", ""], ["×", "accent"],
@@ -518,7 +495,7 @@
     ];
     body.innerHTML = `
       <div class="ma-calc-wrap">
-        <div class="ma-calc-screen" id="maCalcCopy" title="${ar ? "اضغط للنسخ" : "Tap to copy"}">
+        <div class="ma-calc-screen" id="maCalcCopy" title="Tap to copy">
           <div class="ma-calc-hist" id="maCalcHist">${esc(calcState.history)}</div>
           <div class="ma-calc-expr" id="maCalcExpr">${esc(calcState.expr || "0")}</div>
         </div>
@@ -529,7 +506,7 @@
       if ($("maCalcExpr")) $("maCalcExpr").textContent = calcState.expr || "0";
     };
     if ($("maCalcCopy")) $("maCalcCopy").addEventListener("click", () => {
-      try { navigator.clipboard.writeText(calcState.expr || "0"); showToast(ar ? "تم النسخ" : "Copied"); } catch (_) {}
+      try { navigator.clipboard.writeText(calcState.expr || "0"); showToast("Copied"); } catch (_) {}
     });
     body.querySelectorAll("[data-ck]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -550,13 +527,12 @@
   }
 
   function renderUnit(body) {
-    const ar = isAr();
     const cats = {
-      temp: { label: ar ? "حرارة" : "Temp", units: ["C", "F", "K"] },
-      gas: { label: ar ? "غاز" : "Gas", units: ["ADC", "PPM", "%TH"] },
-      len: { label: ar ? "طول" : "Length", units: ["km", "m", "cm"] },
-      wt: { label: ar ? "وزن" : "Weight", units: ["kg", "g", "lb"] },
-      time: { label: ar ? "وقت" : "Time", units: ["hr", "min", "sec"] },
+      temp: { label: "Temp", units: ["C", "F", "K"] },
+      gas: { label: "Gas", units: ["ADC", "PPM", "%TH"] },
+      len: { label: "Length", units: ["km", "m", "cm"] },
+      wt: { label: "Weight", units: ["kg", "g", "lb"] },
+      time: { label: "Time", units: ["hr", "min", "sec"] },
     };
     const convertAll = () => {
       const v = parseFloat(unitState.value);
@@ -571,7 +547,7 @@
       } else if (unitState.cat === "gas") {
         const th = (window.state && window.state.thresh) ? Number(window.state.thresh) : 1500;
         const adc = f === "ADC" ? v : (f === "%TH" ? (v / 100) * th : Math.max(0, v * 0.6 + 320));
-        res = [["ADC", Math.round(adc)], [ar ? "% من الحد" : "% Thresh", `${((adc / Math.max(1, th)) * 100).toFixed(1)}%`], ["~ppm est.", Math.round(Math.max(0, (adc - 320) * 1.66))]];
+        res = [["ADC", Math.round(adc)], ["% Thresh", `${((adc / Math.max(1, th)) * 100).toFixed(1)}%`], ["~ppm est.", Math.round(Math.max(0, (adc - 320) * 1.66))]];
       } else if (unitState.cat === "len") {
         const m = f === "km" ? v * 1000 : (f === "m" ? v : v / 100);
         res = [["km", (m / 1000).toFixed(4)], ["m", m.toFixed(2)], ["cm", (m * 100).toFixed(1)]];
@@ -604,16 +580,15 @@
   }
 
   function renderChecklist(body) {
-    const ar = isAr();
     const list = getChecklist();
     const done = list.filter((i) => i.done).length;
     const pct = list.length ? Math.round((done / list.length) * 100) : 0;
     body.innerHTML = `
       <div class="ma-list-wrap">
-        <div class="ma-progress-head"><span>${ar ? `تم إنجاز ${done} من ${list.length}` : `${done} of ${list.length} completed`}</span><strong>${pct}%</strong></div>
+        <div class="ma-progress-head"><span>${done} of ${list.length} completed</span><strong>${pct}%</strong></div>
         <div class="ma-progress-track"><div class="ma-progress-fill" style="width:${pct}%"></div></div>
         <form class="ma-add-row" id="maCheckForm">
-          <input type="text" id="maCheckInput" placeholder="${ar ? "أضف مهمة أمان جديدة..." : "Add a safety task..."}" autocomplete="off"/>
+          <input type="text" id="maCheckInput" placeholder="Add a safety task..." autocomplete="off"/>
           <button type="submit" class="pill-btn plum">+</button>
         </form>
         <div class="ma-items">${list.map((it) => `
@@ -641,19 +616,18 @@
   }
 
   function renderNotes(body) {
-    const ar = isAr();
     const notes = getNotes();
     body.innerHTML = `
       <div class="ma-list-wrap">
         <form class="ma-add-row" id="maNoteForm">
-          <input type="text" id="maNoteInput" placeholder="${ar ? "اكتب ملاحظة سريعة..." : "Write a quick note..."}" autocomplete="off"/>
+          <input type="text" id="maNoteInput" placeholder="Write a quick note..." autocomplete="off"/>
           <button type="submit" class="pill-btn plum">+</button>
         </form>
         <div class="ma-items">${notes.length ? notes.map((n) => `
           <div class="ma-note-card">
             <div class="ma-note-text">${esc(n.text)}</div>
             <div class="ma-note-foot"><span>${esc(n.ts || "")}</span><button type="button" class="ma-item-del" data-ndel="${esc(n.id)}" aria-label="Delete">&times;</button></div>
-          </div>`).join("") : `<div class="ma-empty">${ar ? "لا توجد ملاحظات بعد." : "No notes yet."}</div>`}</div>
+          </div>`).join("") : `<div class="ma-empty">No notes yet.</div>`}</div>
       </div>`;
     updateStripBadges();
     body.querySelectorAll("[data-ndel]").forEach((b) => b.addEventListener("click", () => {
@@ -671,17 +645,16 @@
   }
 
   function renderBreathe(body) {
-    const ar = isAr();
     const pattern = breatheState.mode === "box"
-      ? [{ s: 4, en: "Inhale", ar: "شهيق هادئ", cls: "in" }, { s: 4, en: "Hold", ar: "اثبت", cls: "in" }, { s: 4, en: "Exhale", ar: "زفير ببطء", cls: "out" }, { s: 4, en: "Rest", ar: "استرخاء", cls: "out" }]
-      : [{ s: 4, en: "Inhale", ar: "شهيق هادئ", cls: "in" }, { s: 7, en: "Hold", ar: "اثبت", cls: "in" }, { s: 8, en: "Exhale", ar: "زفير طويل", cls: "out" }];
+      ? [{ s: 4, lbl: "Inhale", cls: "in" }, { s: 4, lbl: "Hold", cls: "in" }, { s: 4, lbl: "Exhale", cls: "out" }, { s: 4, lbl: "Rest", cls: "out" }]
+      : [{ s: 4, lbl: "Inhale", cls: "in" }, { s: 7, lbl: "Hold", cls: "in" }, { s: 8, lbl: "Exhale", cls: "out" }];
     const sync = () => {
       const p = pattern[breatheState.phaseIdx % pattern.length];
       if ($("maBreatheOrb")) $("maBreatheOrb").className = "ma-breathe-orb " + (breatheState.running ? p.cls : "");
-      if ($("maBreathePhase")) $("maBreathePhase").textContent = breatheState.running ? (ar ? p.ar : p.en) : (ar ? "جاهز للبدء" : "Ready");
+      if ($("maBreathePhase")) $("maBreathePhase").textContent = breatheState.running ? p.lbl : "Ready";
       if ($("maBreatheSec")) $("maBreatheSec").textContent = breatheState.running ? String(breatheState.secLeft) : "•";
-      if ($("maBreatheBtn")) $("maBreatheBtn").textContent = breatheState.running ? (ar ? "إيقاف" : "Stop") : (ar ? "ابدأ التمرين" : "Start");
-      if ($("maBreatheCycles")) $("maBreatheCycles").textContent = ar ? `الدورات: ${breatheState.cycles}` : `Cycles: ${breatheState.cycles}`;
+      if ($("maBreatheBtn")) $("maBreatheBtn").textContent = breatheState.running ? "Stop" : "Start";
+      if ($("maBreatheCycles")) $("maBreatheCycles").textContent = `Cycles: ${breatheState.cycles}`;
     };
     body.innerHTML = `
       <div class="ma-breathe-wrap">
@@ -690,9 +663,9 @@
           <button type="button" class="ma-pill-chip ${breatheState.mode === "relax" ? "active" : ""}" data-bmode="relax">Relax 4-7-8</button>
         </div>
         <div class="ma-breathe-stage"><div class="ma-breathe-orb" id="maBreatheOrb"><span id="maBreatheSec">•</span></div></div>
-        <div class="ma-breathe-lbl" id="maBreathePhase">${ar ? "جاهز للبدء" : "Ready"}</div>
-        <div class="ma-servo-sub" id="maBreatheCycles">${ar ? `الدورات: ${breatheState.cycles}` : `Cycles: ${breatheState.cycles}`}</div>
-        <button type="button" class="pill-btn plum" id="maBreatheBtn">${ar ? "ابدأ التمرين" : "Start"}</button>
+        <div class="ma-breathe-lbl" id="maBreathePhase">Ready</div>
+        <div class="ma-servo-sub" id="maBreatheCycles">Cycles: ${breatheState.cycles}</div>
+        <button type="button" class="pill-btn plum" id="maBreatheBtn">Start</button>
       </div>`;
     sync();
     body.querySelectorAll("[data-bmode]").forEach((b) => b.addEventListener("click", () => {
@@ -714,24 +687,28 @@
   }
 
   function renderLearn(body) {
-    const ar = isAr();
     const q = QUIZ_ITEMS[quizIdx % QUIZ_ITEMS.length];
+    const emergNum = getEmergencyNumber();
     body.innerHTML = `
       <div class="ma-learn-stack">
+        <a class="pill-btn danger" href="tel:${esc(emergNum)}" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:42px">
+          <span class="hs-inline-ic">${ICONS.phone}</span>
+          <span>Call Emergency (${esc(emergNum)})</span>
+        </a>
         <div class="ma-quiz-card">
-          <div class="ma-quiz-head"><span>${ar ? "اختبر معلوماتك السريع" : "Quick Safety Quiz"}</span><button type="button" class="ma-link-btn" id="maQuizNext">${ar ? "سؤال آخر" : "Next"}</button></div>
-          <div class="ma-quiz-q">${esc(ar ? q.qAr : q.qEn)}</div>
-          <div class="ma-quiz-opts">${(ar ? q.optsAr : q.optsEn).map((opt, idx) => {
+          <div class="ma-quiz-head"><span>Quick Safety Quiz</span><button type="button" class="ma-link-btn" id="maQuizNext">Next</button></div>
+          <div class="ma-quiz-q">${esc(q.q)}</div>
+          <div class="ma-quiz-opts">${q.opts.map((opt, idx) => {
             const cls = quizAnswer === null ? "" : (idx === q.correct ? "correct" : (idx === quizAnswer ? "wrong" : ""));
             return `<button type="button" class="ma-quiz-opt ${cls}" data-qopt="${idx}">${esc(opt)}</button>`;
           }).join("")}</div>
-          ${quizAnswer !== null ? `<div class="ma-quiz-exp">${esc(ar ? q.expAr : q.expEn)}</div>` : ""}
+          ${quizAnswer !== null ? `<div class="ma-quiz-exp">${esc(q.exp)}</div>` : ""}
         </div>
         <div class="ma-lesson-list">${LESSONS.map((ls) => `
           <div class="ma-lesson-card">
-            <span class="ma-lesson-tag">${esc(ar ? ls.tagAr : ls.tagEn)}</span>
-            <div class="ma-lesson-title">${esc(ar ? ls.titleAr : ls.titleEn)}</div>
-            <div class="ma-lesson-body">${esc(ar ? ls.bodyAr : ls.bodyEn)}</div>
+            <span class="ma-lesson-tag">${esc(ls.tag)}</span>
+            <div class="ma-lesson-title">${esc(ls.title)}</div>
+            <div class="ma-lesson-body">${esc(ls.body)}</div>
           </div>`).join("")}</div>
       </div>`;
     body.querySelectorAll("[data-qopt]").forEach((b) => b.addEventListener("click", () => {
@@ -752,11 +729,10 @@
     const card = $("miniAppCard");
     if (!meta || !modal || !body || !card) return;
     activeApp = appId;
-    const ar = isAr();
     card.dataset.theme = meta.theme;
-    card.dir = ar ? "rtl" : "ltr";
-    if ($("miniAppTitle")) $("miniAppTitle").textContent = ar ? meta.titleAr : meta.titleEn;
-    if ($("miniAppSub")) $("miniAppSub").textContent = ar ? meta.subAr : meta.subEn;
+    card.dir = "ltr";
+    if ($("miniAppTitle")) $("miniAppTitle").textContent = meta.title;
+    if ($("miniAppSub")) $("miniAppSub").textContent = meta.sub;
 
     if (appId === "scenes") renderScenes(body);
     else if (appId === "controls") renderControls(body);
@@ -819,7 +795,7 @@
     if ($("dailyTipLearnBtn")) $("dailyTipLearnBtn").addEventListener("click", () => open("learn"));
     if ($("dailyTipAskBtn")) $("dailyTipAskBtn").addEventListener("click", () => {
       const tip = LESSONS[dailyTipIdx % LESSONS.length];
-      const prompt = isAr() ? `اشرحلي أكتر عن: ${tip.titleAr}` : `Teach me more about: ${tip.titleEn}`;
+      const prompt = `Teach me more about: ${tip.title}`;
       if (typeof window.openAiWindow === "function") window.openAiWindow("chat");
       if (typeof window.queryCopilot === "function") setTimeout(() => window.queryCopilot(prompt, false), 150);
     });

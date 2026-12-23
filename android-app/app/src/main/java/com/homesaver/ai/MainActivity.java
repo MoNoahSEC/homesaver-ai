@@ -124,7 +124,7 @@ public class MainActivity extends AppCompatActivity {
                         lastBackPressMs = now;
                         android.widget.Toast.makeText(
                             MainActivity.this,
-                            "اضغط رجوع مرة أخرى للخروج · Press back again to exit",
+                            "Press back again to exit",
                             android.widget.Toast.LENGTH_SHORT
                         ).show();
                     }

@@ -38,7 +38,7 @@ public class QuickVoiceActivity extends Activity {
     private TextView transcriptEl;
     private TextView langEl;
     private ImageView orbEl;
-    private String lang = "ar-EG";
+    private String lang = "en-US";
     private boolean ttsReady = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -48,7 +48,8 @@ public class QuickVoiceActivity extends Activity {
         setContentView(R.layout.activity_quick_voice);
 
         SharedPreferences prefs = getSharedPreferences("homesaver_qv", MODE_PRIVATE);
-        lang = prefs.getString("lang", "ar-EG");
+        lang = "en-US";
+        prefs.edit().putString("lang", "en-US").apply();
 
         statusEl = findViewById(R.id.qv_status);
         transcriptEl = findViewById(R.id.qv_transcript);
@@ -63,12 +64,8 @@ public class QuickVoiceActivity extends Activity {
         findViewById(R.id.qv_close).setOnClickListener(v -> finish());
         findViewById(R.id.qv_talk_btn).setOnClickListener(v -> startListening());
         orbEl.setOnClickListener(v -> startListening());
-        findViewById(R.id.qv_lang).setOnClickListener(v -> {
-            lang = lang.startsWith("ar") ? "en-US" : "ar-EG";
-            prefs.edit().putString("lang", lang).apply();
-            updateLangUi();
-            startListening();
-        });
+        langEl.setVisibility(View.GONE);
+        langEl.setOnClickListener(v -> {});
         findViewById(R.id.qv_open_app).setOnClickListener(v -> {
             Intent open = new Intent(this, MainActivity.class);
             open.putExtra("shortcut_path", "/?ai=chat");
@@ -89,7 +86,8 @@ public class QuickVoiceActivity extends Activity {
     }
 
     private void updateLangUi() {
-        langEl.setText(lang.startsWith("ar") ? "AR" : "EN");
+        langEl.setText("EN");
+        langEl.setVisibility(View.GONE);
     }
 
     @Override
@@ -97,8 +95,8 @@ public class QuickVoiceActivity extends Activity {
         if (requestCode == REQ_MIC && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startListening();
         } else {
-            statusEl.setText(lang.startsWith("ar") ? "يرجى السماح بالمايك" : "Mic permission needed");
-            transcriptEl.setText(lang.startsWith("ar") ? "افتح إعدادات التطبيق واسمح بالوصول للميكروفون." : "Allow microphone permission in app settings.");
+            statusEl.setText("Mic permission needed");
+            transcriptEl.setText("Allow microphone permission in app settings.");
         }
     }
 
@@ -110,8 +108,8 @@ public class QuickVoiceActivity extends Activity {
             transcriptEl.setText("Install Google app for voice recognition.");
             return;
         }
-        statusEl.setText(lang.startsWith("ar") ? "سامعك... اتكلم" : "Listening...");
-        transcriptEl.setText(lang.startsWith("ar") ? "قول أمرك أو سؤالك دلوقتي" : "Say any command or question...");
+        statusEl.setText("Listening...");
+        transcriptEl.setText("Say any command or question...");
         orbEl.animate().scaleX(1.12f).scaleY(1.12f).setDuration(220).start();
 
         recognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -125,8 +123,8 @@ public class QuickVoiceActivity extends Activity {
             }
             @Override public void onError(int error) {
                 orbEl.animate().scaleX(1f).scaleY(1f).setDuration(180).start();
-                statusEl.setText(lang.startsWith("ar") ? "لم أسمعك بوضوح" : "Didn't catch that");
-                transcriptEl.setText(lang.startsWith("ar") ? "اضغط Talk Again وجرب تاني." : "Tap Speak Again to retry.");
+                statusEl.setText("Didn't catch that");
+                transcriptEl.setText("Tap Speak Again to retry.");
             }
             @Override public void onResults(Bundle results) {
                 ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -152,10 +150,10 @@ public class QuickVoiceActivity extends Activity {
     }
 
     private void sendToCopilot(String text) {
-        statusEl.setText(lang.startsWith("ar") ? "جاري التنفيذ..." : "Thinking...");
+        statusEl.setText("Thinking...");
         transcriptEl.setText(text);
         new Thread(() -> {
-            String replyText = lang.startsWith("ar") ? "تعذر الاتصال بالسيرفر." : "Could not reach HomeSaver server.";
+            String replyText = "Could not reach HomeSaver server.";
             HttpURLConnection conn = null;
             try {
                 String base = "https" + "://" + HomeSaverAlertService.SERVER_HOST;
@@ -195,7 +193,7 @@ public class QuickVoiceActivity extends Activity {
                 if (conn != null) conn.disconnect();
             }
 
-            final String finalReply = replyText.replaceAll("[*_`#]+", "").trim();
+            final String finalReply = replyText.replaceAll("[\\u0600-\\u06FF]+", "").replaceAll("[*_`#]+", "").replaceAll("\\s{2,}", " ").trim();
             handler.post(() -> {
                 statusEl.setText("HomeSaver AI");
                 transcriptEl.setText(finalReply);
@@ -207,8 +205,7 @@ public class QuickVoiceActivity extends Activity {
     private void speak(String text) {
         if (!ttsReady || tts == null || text == null || text.isEmpty()) return;
         try {
-            boolean hasAr = text.matches(".*[\\u0600-\\u06FF].*");
-            tts.setLanguage(hasAr ? new Locale("ar", "EG") : Locale.US);
+            tts.setLanguage(Locale.US);
             tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hs_qv");
         } catch (Exception ignored) {}
     }

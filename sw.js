@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v55";
+const CACHE_NAME = "homesaver-pwa-v56";
 const ASSETS = [
   "/",
   "/index.html",
@@ -57,12 +57,13 @@ self.addEventListener("push", (event) => {
   let body = "URGENT: Elevated gas or temperature detected. Open HomeSaver immediately!";
   let urgent = true;
   let targetUrl = "/";
+  let eventData = {};
   try {
-    const data = event.data ? event.data.json() : {};
-    if (data.title) title = data.title;
-    if (data.body) body = data.body;
-    if (typeof data.urgent === "boolean") urgent = data.urgent;
-    if (data.url && typeof data.url === "string") targetUrl = data.url;
+    eventData = event.data ? event.data.json() : {};
+    if (eventData.title) title = eventData.title;
+    if (eventData.body) body = eventData.body;
+    if (typeof eventData.urgent === "boolean") urgent = eventData.urgent;
+    if (eventData.url && typeof eventData.url === "string") targetUrl = eventData.url;
   } catch (_) {
     if (event.data) body = event.data.text() || body;
   }
@@ -79,11 +80,16 @@ self.addEventListener("push", (event) => {
     requireInteraction: urgent && !isStatusPush,
     silent: !urgent && !isTestPush,
     vibrate: urgent && !isStatusPush ? [600, 140, 600, 140, 900] : [140],
-    actions: [
-      { action: "open", title: "Open HomeSaver" },
-      { action: "dismiss", title: "Acknowledge" },
-    ],
-    data: { url: targetUrl },
+    actions: urgent && !isStatusPush && !isTestPush
+      ? [
+          { action: "call", title: "Call Emergency" },
+          { action: "open", title: "Open HomeSaver" },
+        ]
+      : [
+          { action: "open", title: "Open HomeSaver" },
+          { action: "dismiss", title: "Acknowledge" },
+        ],
+    data: { url: targetUrl, emergencyNumber: eventData.emergencyNumber || "112" },
   };
   if (isTestPush) {
     notifOptions.image = "/notif-banner-test.png?v=8";
@@ -112,12 +118,15 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   if (event.action === "dismiss") return;
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  const nData = event.notification.data || {};
+  const targetUrl = event.action === "call" ? "/?emergency=call" : (nData.url || "/");
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const client of list) {
         if ("focus" in client) {
-          if ("navigate" in client && targetUrl !== "/") {
+          if (event.action === "call") {
+            client.postMessage({ type: "EMERGENCY_CALL_REQUEST", number: nData.emergencyNumber || "112" });
+          } else if ("navigate" in client && targetUrl !== "/") {
             client.navigate(targetUrl).catch(() => {});
           }
           return client.focus();

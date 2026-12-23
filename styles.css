@@ -624,7 +624,7 @@ body {
 .hero-banner.weather-partly-cloudy .wx-cloud-3 { display: none; }
 .hero-banner.weather-partly-cloudy .wx-cloud { color: rgba(255, 255, 255, 0.84); }
 
-/* Dense Overcast (غيوم كثيفة): rich layered slate/silver heavy clouds */
+/* Dense Overcast: rich layered slate/silver heavy clouds */
 .hero-banner.weather-overcast .wx-cloud { color: rgba(215, 224, 235, 0.86); filter: drop-shadow(0 10px 22px rgba(24, 34, 48, 0.22)); }
 .hero-banner.weather-overcast .wx-cloud-4,
 .hero-banner.weather-overcast .wx-cloud-5 { color: rgba(130, 146, 166, 0.76); }
@@ -729,7 +729,7 @@ body {
   93% { opacity: 0; }
 }
 
-/* Smooth Flowing Wind Ribbons & Air-Spray Mist Particles (رذاذ هواء) */
+/* Smooth Flowing Wind Ribbons & Air-Spray Mist Particles */
 .wx-wind-wrap {
   display: none;
   position: absolute;
@@ -2349,10 +2349,55 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
   font-size: 14px;
   font-weight: 800;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  box-sizing: border-box;
 }
+.emerg-btn.call {
+  background: #ff2d2d;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  font-size: 15px;
+  letter-spacing: 0.2px;
+}
+.emerg-btn.call:active { transform: scale(0.98); }
 .emerg-btn.primary { background: #ffffff; color: #9c1717; }
 .emerg-btn.secondary { background: rgba(255, 255, 255, 0.18); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.35); }
 .emerg-btn.ghost { background: transparent; color: rgba(255, 255, 255, 0.85); font-size: 12.5px; min-height: 36px; }
+
+.emerg-num-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.emerg-num-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.emerg-num-controls input[type="tel"] {
+  flex: 1 1 130px;
+  min-width: 110px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd9d3;
+  background: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c2824;
+  outline: none;
+}
+.emerg-num-controls input[type="tel"]:focus {
+  border-color: #d14d3d;
+}
 
 /* Smart Multi-Sensor Intelligence Strip & Executive Reports */
 .smart-fusion-card {

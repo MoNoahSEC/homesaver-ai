@@ -535,7 +535,8 @@ class HomeSaverHardeningTests(unittest.TestCase):
             self.assertEqual(wx["windKmh"], 15.2)
             self.assertEqual(wx["pressureHpa"], 1014.6)
             self.assertEqual(wx["aqi"], 42)
-            self.assertIn("إزيك عامل إيه", payload["greeting"]["titleAr"])
+            self.assertRegex(payload["greeting"]["titleAr"], r"^[A-Za-z0-9\s!?',.-]+$")
+            self.assertNotRegex(payload["greeting"]["titleEn"], r"[\u0600-\u06FF]")
 
         # 4) AI Copilot answers Arabic & English weather/wind/pressure questions using cached live weather
         with mock.patch.object(server, "pick_primary_qwen_3b", return_value=(False, "qwen2.5:3b")):
@@ -574,7 +575,8 @@ class HomeSaverHardeningTests(unittest.TestCase):
             self.assertFalse(d1["serverDispatched"])
             self.assertTrue(d1.get("espOffline"))
             self.assertIn("ESP32", d1["reply"])
-            self.assertIn("غير متصل", d1["reply"])
+            self.assertIn("not connected", d1["reply"].lower())
+            self.assertNotRegex(d1["reply"], r"[\u0600-\u06FF]")
 
             st2, raw2 = self._req("POST", "/api/copilot", {
                 "message": "turn on the fan",
@@ -604,7 +606,8 @@ class HomeSaverHardeningTests(unittest.TestCase):
             d4 = json.loads(raw4)
             self.assertEqual(d4["actions"], ["FAN:ON"])
             self.assertFalse(d4.get("espOffline"))
-            self.assertIn("تم تنفيذ", d4["reply"])
+            self.assertIn("Done", d4["reply"])
+            self.assertNotRegex(d4["reply"], r"[\u0600-\u06FF]")
 
     # --- Neural TTS Endpoint Auth & Validation ---
     def test_21_tts_endpoint_auth_and_validation(self):
@@ -946,6 +949,41 @@ class HomeSaverHardeningTests(unittest.TestCase):
         self.assertIn("report", dh)
         self.assertEqual(len(dh["report"]["buckets"]), 30)
         self.assertIn("breakdown", dh["report"])
+
+    # --- v56: Strict English-Only Output & Direct Emergency Call ---
+    def test_30_english_only_and_emergency_call_ui(self):
+        import pathlib as _pl, re as _re
+        root = _pl.Path(__file__).resolve().parents[1]
+        ar_re = _re.compile(r"[\u0600-\u06FF]")
+        # 1) All user-facing frontend & Android source files must contain zero Arabic
+        for rel in (
+            "index.html", "styles.css", "app.js", "js/miniapps.js", "sw.js", "manifest.json",
+            "android-app/app/src/main/java/com/homesaver/ai/MainActivity.java",
+            "android-app/app/src/main/java/com/homesaver/ai/QuickVoiceActivity.java",
+            "android-app/app/src/main/java/com/homesaver/ai/AlertNotifier.java",
+        ):
+            txt = (root / rel).read_text(encoding="utf-8")
+            self.assertIsNone(ar_re.search(txt), f"Unexpected Arabic text in {rel}")
+        # 2) Direct Emergency Call actions present in UI, SW, and Android Alarm Notification
+        html = (root / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="emergCallBtn"', html)
+        self.assertIn('href="tel:112"', html)
+        self.assertIn('id="fusionCallBtn"', html)
+        self.assertIn('id="emergNumberInput"', html)
+        sw = (root / "sw.js").read_text(encoding="utf-8")
+        self.assertIn('action: "call"', sw)
+        an = (root / "android-app/app/src/main/java/com/homesaver/ai/AlertNotifier.java").read_text(encoding="utf-8")
+        self.assertIn("Intent.ACTION_DIAL", an)
+        self.assertIn("Call Emergency", an)
+        # 3) Server replies & greetings are English-only even if queried with Arabic or leaking LLM output
+        with mock.patch.object(server, "pick_primary_qwen_3b", return_value=(False, "qwen2.5:3b")):
+            st, raw = self._req("POST", "/api/copilot", {"message": "مرحبا طمني على البيت"}, auth=True)
+            self.assertEqual(st, 200)
+            data = json.loads(raw)
+            self.assertIsNone(ar_re.search(data["reply"]))
+            self.assertTrue(all(ar_re.search(s) is None for s in data.get("suggestions", [])))
+        self.assertIsNone(ar_re.search(server._strip_arabic_text("Hello مرحبا world")))
+        self.assertEqual(server.WEATHER_DEFAULT_CITY, "London")
 
 
 if __name__ == "__main__":

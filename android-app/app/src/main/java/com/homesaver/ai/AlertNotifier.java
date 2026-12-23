@@ -194,6 +194,12 @@ public final class AlertNotifier {
             .addAction(R.drawable.ic_stat_homesaver, isCritical ? "Open Emergency View" : "Open Dashboard", pi);
 
         if (isCritical) {
+            Intent dialIntent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"));
+            dialIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent dialPi = PendingIntent.getActivity(
+                ctx, notifId + 100, dialIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            b.addAction(android.R.drawable.ic_menu_call, "Call Emergency", dialPi);
             b.addAction(R.drawable.ic_stat_homesaver, "Inspect Sensors", pi);
         }
 
