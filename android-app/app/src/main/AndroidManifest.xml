@@ -35,16 +35,80 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".QuickVoiceActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.HomeSaver.Floating" />
+
+        <receiver
+            android:name=".HomeSaverWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.homesaver.ai.WIDGET_ACTION_EXEC" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".HomeSaverWidgetProvider"
             android:exported="true"
-            android:label="HomeSaver Live">
+            android:label="HomeSaver Live Glass (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/homesaver_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".HomeSaverAiOrbWidgetProvider"
+            android:exported="true"
+            android:label="HomeSaver AI Orb (Talk)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ai_orb_info" />
+        </receiver>
+
+        <receiver
+            android:name=".HomeSaverScenesWidgetProvider"
+            android:exported="true"
+            android:label="HomeSaver Scenes Glass">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_scenes_info" />
+        </receiver>
+
+        <receiver
+            android:name=".HomeSaverGasPulseWidgetProvider"
+            android:exported="true"
+            android:label="HomeSaver Gas Pulse (2x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_gas_pulse_info" />
+        </receiver>
+
+        <receiver
+            android:name=".HomeSaverQuickAppsWidgetProvider"
+            android:exported="true"
+            android:label="HomeSaver Quick Apps">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_apps_info" />
         </receiver>
 
         <service

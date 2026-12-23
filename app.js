@@ -4551,7 +4551,12 @@ function initSettingsNavigation() {
   } catch (_) {}
 
   if (isRunningInNativeApk()) {
-    if ($("apkDownloadBtn")) $("apkDownloadBtn").style.display = "none";
+    const dlBtn = $("apkDownloadBtn");
+    if (dlBtn) {
+      dlBtn.style.display = "inline-flex";
+      const sp = dlBtn.querySelector("span");
+      if (sp) sp.textContent = "Update Android APK (v2.0)";
+    }
     if ($("nativeApkActiveBadge")) $("nativeApkActiveBadge").style.display = "inline-flex";
     if ($("settingsAppModeVal")) $("settingsAppModeVal").textContent = "Native Android APK";
     if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.remove("show");
