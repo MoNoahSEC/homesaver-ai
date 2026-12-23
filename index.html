@@ -1359,13 +1359,22 @@
     </div>
   </div>
 
-  <!-- ULTRA-SLIM TRANSLUCENT WHITE VOICE PILL (Minimalist, Zero Clutter) -->
+  <!-- ULTRA-SLIM TRANSLUCENT WHITE VOICE PILL (Dynamic Island Expansion on Live Metrics) -->
   <div class="voice-pill" id="voicePill" role="dialog" aria-label="HomeSaver Voice Assistant" aria-hidden="true">
-    <button class="voice-pill-orb-wrap" id="voicePillOrb" type="button" title="Tap to speak or interrupt" aria-label="Speak or interrupt">
-      <span class="ai-water-orb voice-pill-orb" aria-hidden="true"></span>
-    </button>
-    <div class="voice-pill-text" id="voicePillText" dir="auto" title="Click to open full chat">Listening...</div>
-    <button class="voice-pill-close" id="voicePillCloseBtn" type="button" title="Close" aria-label="Close voice bar">&times;</button>
+    <div class="voice-pill-row">
+      <button class="voice-pill-orb-wrap" id="voicePillOrb" type="button" title="Tap to speak or interrupt" aria-label="Speak or interrupt">
+        <span class="ai-water-orb voice-pill-orb" aria-hidden="true"></span>
+      </button>
+      <div class="voice-pill-text" id="voicePillText" dir="auto" title="Click to open full chat">Listening...</div>
+      <button class="voice-pill-close" id="voicePillCloseBtn" type="button" title="Close" aria-label="Close voice bar">&times;</button>
+    </div>
+    <div class="voice-pill-card" id="voicePillCard" aria-live="polite">
+      <div class="vpc-badge" id="vpcBadge">LIVE</div>
+      <div class="vpc-main">
+        <div class="vpc-value" id="vpcValue">--</div>
+        <div class="vpc-sub" id="vpcSub">--</div>
+      </div>
+    </div>
   </div>
 
   <!-- FLOATING AI ORB LAUNCHER (Bottom-Right — Opens Instant Voice Pill) -->

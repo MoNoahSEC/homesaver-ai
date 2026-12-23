@@ -1119,47 +1119,62 @@ def pick_primary_qwen_3b():
     return res_ok, chosen
 
 
+_LAST_CLOUD_LLM_STATUS = {"ok": False, "provider": "", "model": "", "error": ""}
+
+
+def _clean_env_key(name: str) -> str:
+    return os.environ.get(name, "").strip().strip("\"'").strip()
+
+
 def has_cloud_llm() -> bool:
     return bool(
-        os.environ.get("GEMINI_API_KEY", "").strip()
-        or os.environ.get("GROQ_API_KEY", "").strip()
-        or os.environ.get("OPENAI_API_KEY", "").strip()
+        _clean_env_key("GEMINI_API_KEY")
+        or _clean_env_key("GROQ_API_KEY")
+        or _clean_env_key("OPENAI_API_KEY")
     )
 
 
 def cloud_llm_chat(messages: list, timeout: float = 16.0):
     """Optional cloud LLM fallback for Railway/cloud deploys (Gemini, Groq, or OpenAI)."""
-    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    gemini_key = _clean_env_key("GEMINI_API_KEY")
     if gemini_key:
-        try:
-            sys_txt = ""
-            contents = []
-            for m in messages:
-                role = m.get("role")
-                txt = str(m.get("content") or "").strip()
-                if not txt:
-                    continue
-                if role == "system":
-                    sys_txt = (sys_txt + "\n" + txt).strip()
-                else:
-                    contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": txt}]})
-            payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420}}
-            if sys_txt:
-                payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
-            pref_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-            candidate_models = []
-            for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
-                if m_name and m_name not in candidate_models:
-                    candidate_models.append(m_name)
-            body_bytes = json.dumps(payload).encode("utf-8")
-            hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
-            for m_name in candidate_models:
-                endpoints = [("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent")]
-                if gemini_key.startswith("AQ."):
-                    endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent"))
-                for host, path_ep in endpoints:
+        sys_txt = ""
+        contents = []
+        for m in messages:
+            role = m.get("role")
+            txt = str(m.get("content") or "").strip()
+            if not txt:
+                continue
+            if role == "system":
+                sys_txt = (sys_txt + "\n" + txt).strip()
+            else:
+                contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": txt}]})
+        payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420}}
+        if sys_txt:
+            payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
+        pref_model = _clean_env_key("GEMINI_MODEL") or "gemini-2.5-flash"
+        candidate_models = []
+        for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+            if m_name and m_name not in candidate_models:
+                candidate_models.append(m_name)
+        body_bytes = json.dumps(payload).encode("utf-8")
+        hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+        hdrs_plain = {"Content-Type": "application/json"}
+        q_key = urllib.parse.quote(gemini_key, safe="")
+        last_err = ""
+        for m_name in candidate_models:
+            endpoints = [
+                ("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent", hdrs),
+            ]
+            if gemini_key.startswith("AQ."):
+                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent?key={q_key}", hdrs_plain))
+                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent", hdrs))
+            else:
+                endpoints.append(("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent?key={q_key}", hdrs_plain))
+            for host, path_ep, req_hdrs in endpoints:
+                try:
                     conn = http.client.HTTPSConnection(host, timeout=timeout)
-                    conn.request("POST", path_ep, body=body_bytes, headers=hdrs)
+                    conn.request("POST", path_ep, body=body_bytes, headers=req_hdrs)
                     resp = conn.getresponse()
                     raw = resp.read().decode("utf-8", errors="replace")
                     conn.close()
@@ -1169,10 +1184,14 @@ def cloud_llm_chat(messages: list, timeout: float = 16.0):
                         parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
                         text = "".join(str(p.get("text") or "") for p in parts).strip()
                         if text:
+                            _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": m_name, "error": ""})
                             return True, {"message": {"content": text}}
-                    logger.warning("Cloud Gemini HTTP %s on %s (%s)", resp.status, host, m_name)
-        except Exception as exc:
-            logger.warning("Cloud Gemini LLM error: %s", type(exc).__name__)
+                    last_err = f"HTTP {resp.status} ({host}/{m_name})"
+                    logger.warning("Cloud Gemini %s", last_err)
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__} ({host}/{m_name})"
+                    logger.warning("Cloud Gemini error: %s", last_err)
+        _LAST_CLOUD_LLM_STATUS.update({"ok": False, "provider": "gemini", "model": pref_model, "error": last_err})
 
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -1793,15 +1812,16 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Safety score {score}%, gas {gas} ADC ({gas_pct}% of threshold)."
         )
 
-    # 1. Pure, direct outdoor Weather & Forecast answers (NEVER dump gas readings here!)
+    # 1. Pure, direct outdoor Weather, Temperature & Forecast answers (NEVER dump gas readings here!)
+    is_room_temp_q = _has_word(msg, ["room", "indoor", "inside", "dht", "dht11", "sensor", "غرفه", "الغرفه", "اوضه", "الاوضه", "جوه", "داخل", "حساس"])
     if _has_word(msg, [
-        "weather", "forecast", "wind", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
+        "weather", "forecast", "temperature", "degrees", "celsius", "fahrenheit", "wind", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
         "outside", "outdoor", "morning", "briefing", "rain", "sunny", "cloudy", "weekly", "tomorrow",
         "what should i wear", "wear", "umbrella", "jacket", "go out", "going out",
-        "الطقس", "طقس", "الجو", "جو", "الدنيا", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
+        "الطقس", "طقس", "الجو", "جو", "الدنيا", "درجه الحراره", "درجة الحرارة", "الحراره كام", "الجو كام", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
         "برا", "بره", "مطر", "شتا", "بتمطر", "حر", "برد", "سقعه", "سقعة", "مشمس", "غائم", "عاصف",
         "الاسبوع", "بكره", "بكرة", "توقعات", "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
-    ]):
+    ]) and not is_room_temp_q:
         wx = fetch_live_weather()
         if wx.get("available"):
             t_now = float(wx.get("tempC") or 22.0)
@@ -1834,11 +1854,27 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
                     return f"توقعات الطقس ({wx['city']}): {days_txt}."
                 days_txt = ", ".join(f"{d['dayEn']} {d['conditionEn']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:5])
                 return f"Weather forecast ({wx['city']}): {days_txt}."
+            wind_exact = wx.get("windKmh") if wx.get("windKmh") is not None else wind_k
+            wants_details = _has_word(msg, ["pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5", "الضغط", "ضغط", "جوده الهواء", "جودة الهواء"])
             if ar:
                 rain_note = f"، فرصة المطر {rain_p}%" if rain_p >= 20 else ""
-                return f"الطقس في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})، العظمى {t_max}° والصغرى {t_min}°، والرياح {wind_k} كم/س{rain_note}."
+                if wants_details:
+                    press_v = wx.get("pressureHpa")
+                    aqi_v = wx.get("aqi")
+                    extra_ar = f"، الضغط {press_v} hPa" if press_v is not None else ""
+                    if aqi_v is not None:
+                        extra_ar += f"، جودة الهواء AQI {aqi_v}"
+                    return f"الطقس في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})، العظمى {t_max}° والصغرى {t_min}°، الرياح {wind_exact} كم/س{extra_ar}{rain_note}."
+                return f"الطقس في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})، العظمى {t_max}° والصغرى {t_min}°، والرياح {wind_exact} كم/س{rain_note}."
             rain_note = f", {rain_p}% rain chance" if rain_p >= 20 else ""
-            return f"In {wx['city']} right now: {t_now:.1f}°C ({wx['conditionEn']}), High {t_max}° / Low {t_min}°, wind {wind_k} km/h{rain_note}."
+            if wants_details:
+                press_v = wx.get("pressureHpa")
+                aqi_v = wx.get("aqi")
+                extra_en = f", pressure {press_v} hPa" if press_v is not None else ""
+                if aqi_v is not None:
+                    extra_en += f", AQI {aqi_v}"
+                return f"In {wx['city']} right now: {t_now:.1f}°C ({wx['conditionEn']}), High {t_max}° / Low {t_min}°, wind {wind_exact} km/h{extra_en}{rain_note}."
+            return f"In {wx['city']} right now: {t_now:.1f}°C ({wx['conditionEn']}), High {t_max}° / Low {t_min}°, wind {wind_exact} km/h{rain_note}."
         return "تعذر جلب بيانات الطقس المباشرة حالياً، جرب تاني بعد ثواني." if ar else "Live weather is temporarily unavailable. Please try again shortly."
 
     # 2. Exact local time & date
@@ -1909,12 +1945,20 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             )
         return ("نتيجة الفحص: " if ar else "Hardware diagnostics: ") + "; ".join(issues) + "."
 
-    if _has_word(msg, ["temp", "heat", "hot", "warm", "humid", "climate", "dht", "حراره", "الحراره", "رطوبه", "الرطوبه"]):
+    if _has_word(msg, ["temp", "temperature", "heat", "hot", "warm", "humid", "humidity", "climate", "dht", "حراره", "الحراره", "درجه الحراره", "رطوبه", "الرطوبه"]):
         if not connected or not dht_ok:
+            wx = fetch_live_weather()
+            if wx.get("available"):
+                t_now = float(wx.get("tempC") or 22.0)
+                return (
+                    f"حرارة الجو في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})؛ حساس الغرفة غير متصل."
+                    if ar else
+                    f"It's {t_now:.1f}°C ({wx['conditionEn']}) in {wx['city']} right now; room sensor is offline."
+                )
             return (
-                "حساس الحرارة DHT11 غير متصل حالياً. لو تقصد حرارة الجو بره، اسألني عن الطقس!"
+                "حساس الحرارة DHT11 غير متصل حالياً."
                 if ar else
-                "Room DHT11 sensor is offline. Ask about outdoor weather if you want outside temperature."
+                "Room DHT11 sensor is offline right now."
             )
         note = (" تحذير ارتفاع حرارة نشط!" if heat_alert else " في المعدل الطبيعي.") if ar else (" High-temperature warning active!" if heat_alert else " Within normal range.")
         return (
@@ -2273,10 +2317,14 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 return
 
             if path in ("/api/ai/status", "/api/ollama/status"):
-                online, _ = pick_primary_qwen_3b()
+                cloud_cfg = has_cloud_llm()
+                online, _ = (True, "cloud") if cloud_cfg else pick_primary_qwen_3b()
                 self._send_json({
                     "online": online,
-                    "label": "HomeSaver AI: Active" if online else "HomeSaver AI: Local Guard",
+                    "cloudConfigured": cloud_cfg,
+                    "cloudReady": bool(_LAST_CLOUD_LLM_STATUS.get("ok", False)),
+                    "cloudError": _LAST_CLOUD_LLM_STATUS.get("error", ""),
+                    "label": "HomeSaver AI: Cloud Active" if cloud_cfg else ("HomeSaver AI: Active" if online else "HomeSaver AI: Local Guard"),
                 })
                 return
 
@@ -2844,6 +2892,27 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             hw_approved = [a for a in approved_actions if _is_hardware_action(a)]
             is_direct_cmd = bool(hw_approved) and len(user_message) <= 85 and not any(q in user_message.lower() for q in ("?", "؟", "ليه", "اشرح", "why", "explain"))
 
+            def _detect_ui_focus(text_q: str, acts: list) -> str:
+                q = _norm_ar(text_q)
+                a_joined = " ".join(acts or [])
+                if "FAN:" in a_joined or _has_word(q, ["fan", "exhaust", "ventilate", "مروحه", "شفاط", "تهويه"]):
+                    return "fan"
+                if "WINDOW:" in a_joined or "SERVO:" in a_joined or _has_word(q, ["window", "servo", "شباك", "سيرفو", "موتور"]):
+                    return "window"
+                if "BUZZER:" in a_joined or _has_word(q, ["buzzer", "siren", "alarm", "بزر", "صفاره", "انذار"]):
+                    return "buzzer"
+                if _has_word(q, ["weather", "forecast", "temperature", "temp", "hot", "cold", "rain", "wind", "الطقس", "طقس", "الجو", "درجه الحراره", "درجة الحرارة", "حراره", "الحراره", "رطوبه"]):
+                    return "climate" if _has_word(q, ["room", "indoor", "dht", "غرفه", "الغرفه", "اوضه", "جوه"]) else "weather"
+                if _has_word(q, ["gas", "leak", "ppm", "adc", "lel", "غاز", "تسريب"]):
+                    return "gas"
+                if _has_word(q, ["light", "ldr", "bright", "dark", "اضاءه", "نور"]):
+                    return "light"
+                if _has_word(q, ["safety", "score", "status", "home", "امان", "حاله", "البيت"]):
+                    return "safety"
+                return ""
+
+            ui_focus = _detect_ui_focus(user_message, approved_actions)
+
             # ULTRA-FAST PATH (<20ms): Direct hardware commands execute immediately with a crisp short reply!
             if is_direct_cmd:
                 dispatched = _dispatch_bridge(approved_actions)
@@ -2855,6 +2924,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     "proposedActions": blocked_actions,
                     "serverDispatched": dispatched,
                     "espOffline": not esp_connected,
+                    "uiFocus": ui_focus,
                     "brand": "HomeSaver AI",
                 })
                 return
@@ -2874,6 +2944,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     "proposedActions": blocked_actions,
                     "serverDispatched": dispatched,
                     "espOffline": not esp_connected,
+                    "uiFocus": ui_focus,
                     "brand": "HomeSaver AI",
                 })
                 return
@@ -2944,12 +3015,14 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
 
             if not ok_chat:
                 dispatched = _dispatch_bridge(approved_actions)
-                reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions)
+                reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
                 self._send_json({
                     "reply": reply,
                     "actions": approved_actions,
                     "proposedActions": blocked_actions,
                     "serverDispatched": dispatched,
+                    "espOffline": not esp_connected,
+                    "uiFocus": ui_focus,
                     "brand": "HomeSaver AI",
                 })
                 return
@@ -2986,6 +3059,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 "proposedActions": proposed,
                 "serverDispatched": dispatched,
                 "espOffline": not esp_connected,
+                "uiFocus": ui_focus,
                 "brand": "HomeSaver AI",
             })
             return

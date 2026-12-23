@@ -3101,7 +3101,19 @@ function startListeningCycle() {
   let silenceCommitTimer = null;
   const clearSilence = () => { if (silenceCommitTimer) { clearTimeout(silenceCommitTimer); silenceCommitTimer = null; } };
 
-  rec.onstart = () => setCallPhase("LISTENING", "Listening...");
+  const resetIdleAutoClose = () => {
+    if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
+    callState.idleCloseTimer = setTimeout(() => {
+      if (!callState.active || callState.phase !== "LISTENING") return;
+      setVoicePillText(callState.lang.startsWith("ar") ? "تم الإغلاق تلقائياً" : "Closing voice bar...");
+      setTimeout(() => { if (callState.pillOpen && callState.phase === "LISTENING") closeVoicePill(); }, 450);
+    }, 7500);
+  };
+
+  rec.onstart = () => {
+    setCallPhase("LISTENING", "Listening...");
+    resetIdleAutoClose();
+  };
   rec.onresult = (ev) => {
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -3111,6 +3123,8 @@ function startListeningCycle() {
     latestInterim = interim.trim();
     const preview = (finalTranscript || latestInterim).trim();
     if (preview) {
+      callState.emptyCycles = 0;
+      resetIdleAutoClose();
       callState.speechPulse = 0.65;
       if ($("callTranscript")) $("callTranscript").textContent = `You: ${preview}`;
       setVoicePillText(preview);
@@ -3128,7 +3142,14 @@ function startListeningCycle() {
       setCallPhase("IDLE", "Microphone blocked");
       setVoicePillText("Allow microphone permission in browser to talk.");
       stopVoiceCall(true);
-    } else if (ev.error === "no-speech" || ev.error === "aborted" || ev.error === "network") {
+    } else if (ev.error === "no-speech") {
+      callState.emptyCycles = (callState.emptyCycles || 0) + 1;
+      if (callState.emptyCycles >= 2) {
+        closeVoicePill();
+        return;
+      }
+      callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 450);
+    } else if (ev.error === "aborted" || ev.error === "network") {
       callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 450);
     }
   };
@@ -3138,17 +3159,110 @@ function startListeningCycle() {
     const spoken = (finalTranscript || latestInterim).trim();
     if (spoken) {
       handled = true;
+      callState.emptyCycles = 0;
+      if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
       vibrateSoft(10);
       await handleVoiceTurn(spoken);
     } else if (callState.active && callState.phase === "LISTENING") {
+      callState.emptyCycles = (callState.emptyCycles || 0) + 1;
+      if (callState.emptyCycles >= 2) {
+        closeVoicePill();
+        return;
+      }
       callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 360);
     }
   };
   try { rec.start(); } catch (_) {}
 }
 
+function applyVoiceFocus(focusKey, userText) {
+  const pill = $("voicePill");
+  const badgeEl = $("vpcBadge");
+  const valEl = $("vpcValue");
+  const subEl = $("vpcSub");
+  const key = focusKey || (/(temp|temperature|weather|forecast|hot|cold|حراره|حرارة|طقس|جو)/i.test(userText || "") ? "weather" : "");
+  if (!key) return;
+
+  let badge = "LIVE";
+  let val = "--";
+  let sub = "";
+  let targetSelectors = [];
+
+  if (key === "weather") {
+    const wx = state.weather;
+    badge = "WEATHER";
+    if (wx && wx.available) {
+      val = `${Number(wx.tempC).toFixed(1)}°C · ${wx.conditionEn}`;
+      sub = `${wx.city} · H ${Math.round(wx.tempMaxC)}° / L ${Math.round(wx.tempMinC)}° · Wind ${Math.round(wx.windKmh)} km/h`;
+    } else {
+      val = "Live Weather";
+      sub = "Updating outdoor forecast...";
+    }
+    targetSelectors = [".hero-weather-strip", "#cardWeather"];
+  } else if (key === "climate") {
+    badge = "ROOM TEMP";
+    val = state.dhtOk ? `${Number(state.tempC).toFixed(1)}°C · ${Math.round(state.humidity)}% RH` : (state.weather && state.weather.available ? `${Number(state.weather.tempC).toFixed(1)}°C Outdoor` : "Sensor Offline");
+    sub = state.dhtOk ? (state.heatAlert ? "High-Temperature Warning!" : "Indoor DHT11 Normal") : "DHT11 P14 Disconnected";
+    targetSelectors = ["#cardClimate", ".hero-weather-strip"];
+  } else if (key === "gas") {
+    badge = "GAS";
+    val = `${Math.round(state.gas)} ADC · ${state.safetyScore}% Safe`;
+    sub = `~${state.ppm} ppm · ${state.lel.toFixed(1)}% LEL · Thresh ${state.thresh}`;
+    targetSelectors = ["#heroFlowStream", "#cardRisk"];
+  } else if (key === "fan") {
+    badge = "FAN";
+    val = state.fanOn ? `RUNNING (${state.fanMode})` : `OFF (${state.fanMode})`;
+    sub = "Exhaust Fan · GPIO 26";
+    targetSelectors = ["#cardFan"];
+  } else if (key === "window") {
+    badge = "SERVO";
+    val = state.windowOpen ? `OPEN (${state.windowMode})` : `CLOSED (${state.windowMode})`;
+    sub = "Smart Window Shutter · GPIO 27";
+    targetSelectors = ["#cardWindow"];
+  } else if (key === "buzzer") {
+    badge = "BUZZER";
+    val = state.buzzerOn ? "ALARM SOUNDING" : (state.buzzerMuted ? "MUTED" : "ARMED");
+    sub = "Alarm Siren · GPIO 25";
+    targetSelectors = ["#cardBuzzer"];
+  } else if (key === "light") {
+    badge = "LIGHT";
+    val = `${Math.round(state.lightPct)}% (${state.lightState})`;
+    sub = "Ambient LDR · GPIO 35";
+    targetSelectors = ["#cardLight"];
+  } else if (key === "safety") {
+    badge = "SAFETY";
+    val = `${state.safetyScore}/100 Score`;
+    sub = state.alarm ? "Alarm Active!" : "All systems normal";
+    targetSelectors = ["#cardRisk"];
+  }
+
+  if (pill && badgeEl && valEl && subEl && val !== "--") {
+    badgeEl.textContent = badge;
+    valEl.textContent = val;
+    subEl.textContent = sub;
+    pill.classList.add("expanded");
+    clearTimeout(callState.expandTimer);
+    callState.expandTimer = setTimeout(() => { if (pill) pill.classList.remove("expanded"); }, 8000);
+  }
+
+  if (targetSelectors.length) {
+    const activeView = document.querySelector(".view.active");
+    if (!activeView || activeView.id !== "view-home") {
+      switchView("view-home", { silent: true });
+    }
+    targetSelectors.forEach((sel, idx) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      el.classList.add("ai-focus-spotlight");
+      if (idx === 0) { try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (_) {} }
+      setTimeout(() => el.classList.remove("ai-focus-spotlight"), 5000);
+    });
+  }
+}
+
 async function handleVoiceTurn(spokenText) {
   stopRecognitionSafe();
+  if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
   setCallPhase("THINKING", "Thinking...");
   if ($("callTranscript")) $("callTranscript").textContent = `You: ${spokenText}`;
   setVoicePillText(spokenText);
@@ -3157,6 +3271,7 @@ async function handleVoiceTurn(spokenText) {
   vibrateSoft(12);
   if ($("callTranscript")) $("callTranscript").textContent = `HomeSaver AI: ${res.reply}`;
   setVoicePillText(res.reply);
+  applyVoiceFocus(res.uiFocus, spokenText);
   speakHuman(res.reply, () => {
     if (!callState.active) { setCallPhase("IDLE", "Tap Start Call to speak"); return; }
     setCallPhase("LISTENING", "Listening...");
@@ -3201,8 +3316,11 @@ function openVoicePill() {
 function closeVoicePill() {
   const pill = $("voicePill");
   callState.pillOpen = false;
+  callState.emptyCycles = 0;
+  if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
+  if (callState.expandTimer) { clearTimeout(callState.expandTimer); callState.expandTimer = null; }
   if (pill) {
-    pill.classList.remove("open", "listening", "thinking", "speaking");
+    pill.classList.remove("open", "expanded", "listening", "thinking", "speaking");
     pill.setAttribute("aria-hidden", "true");
   }
   const centerBtn = document.querySelector(".m-nav-center");
