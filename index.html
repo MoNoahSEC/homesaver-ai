@@ -9,20 +9,20 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="HomeSaver" />
   <title>HomeSaver AI — Smart Gas &amp; High-Temp Monitor</title>
-  <link rel="manifest" href="manifest.json?v=7" />
-  <link rel="apple-touch-icon" href="icon-192.png?v=6" />
-  <link rel="icon" type="image/png" href="icon-192.png?v=6" />
-  <link rel="stylesheet" href="styles.css?v=33" />
+  <link rel="manifest" href="manifest.json?v=8" />
+  <link rel="apple-touch-icon" href="icon-192.png?v=7" />
+  <link rel="icon" type="image/png" href="icon-192.png?v=7" />
+  <link rel="stylesheet" href="styles.css?v=34" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
-  <!-- FLAGSHIP IN-APP HEADS-UP NOTIFICATION BANNER -->
+  <!-- FLAGSHIP RED-ALERT HEADS-UP NOTIFICATION BANNER -->
   <div class="hs-notify-banner" id="hsNotifyBanner" role="alert" aria-live="assertive">
-    <div class="hs-notify-icon">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
+    <div class="hs-notify-avatar" aria-hidden="true">
+      <span class="hs-notify-orb"><span class="hs-notify-eyes"><i></i><i></i></span></span>
     </div>
     <div class="hs-notify-body">
-      <div class="hs-notify-meta"><span>HOMESAVER SAFETY</span><span id="hsNotifyTime">NOW</span></div>
+      <div class="hs-notify-meta"><span class="hs-notify-badge">URGENT ALERT</span><span id="hsNotifyTime">NOW</span></div>
       <div class="hs-notify-title" id="hsNotifyTitle">Safety Alert</div>
       <div class="hs-notify-text" id="hsNotifyText"></div>
     </div>
@@ -1277,8 +1277,8 @@
     HomeSaver AI is an assistive monitoring prototype (Relative Gas Index &amp; DHT11 High-Temperature Warning) — not a certified life-safety or fire-detection device.
   </footer>
 
-  <script src="js/metrics.js?v=33"></script>
-  <script src="js/auth.js?v=33"></script>
-  <script src="app.js?v=33"></script>
+  <script src="js/metrics.js?v=34"></script>
+  <script src="js/auth.js?v=34"></script>
+  <script src="app.js?v=34"></script>
 </body>
 </html>

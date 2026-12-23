@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v33";
+const CACHE_NAME = "homesaver-pwa-v34";
 const ASSETS = [
   "/",
   "/index.html",
@@ -9,6 +9,9 @@ const ASSETS = [
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png",
+  "/badge-96.png",
+  "/notif-banner-alert.png",
+  "/notif-banner-test.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -67,15 +70,16 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
+      icon: "/icon-192.png?v=7",
+      badge: "/badge-96.png?v=7",
+      image: isTestPush ? "/notif-banner-test.png?v=7" : "/notif-banner-alert.png?v=7",
       tag: isTestPush ? `homesaver-test-${Date.now()}` : (urgent ? "homesaver-urgent-alert" : "homesaver-info"),
       renotify: true,
       requireInteraction: urgent,
       silent: !urgent,
       vibrate: urgent ? [600, 140, 600, 140, 900] : [140],
       actions: [
-        { action: "open", title: "Open Dashboard" },
+        { action: "open", title: "Open HomeSaver" },
         { action: "dismiss", title: "Acknowledge" },
       ],
       data: { url: targetUrl },

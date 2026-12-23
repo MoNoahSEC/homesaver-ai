@@ -263,9 +263,10 @@ function sendNativePhoneNotification(title, body, isTest = false) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   const opts = {
     body,
-    icon: "/icon-192.png",
-    badge: "/icon-192.png",
-    vibrate: [450, 150, 450, 150, 700],
+    icon: "/icon-192.png?v=7",
+    badge: "/badge-96.png?v=7",
+    image: isTest ? "/notif-banner-test.png?v=7" : "/notif-banner-alert.png?v=7",
+    vibrate: [600, 140, 600, 140, 900],
     tag: isTest ? `homesaver-test-${Date.now()}` : "homesaver-gas-alarm",
     renotify: true,
     requireInteraction: true,
