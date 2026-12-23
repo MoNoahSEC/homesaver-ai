@@ -7,6 +7,7 @@ push_subscriptions.json
 ntfy_config.json
 current_tunnel_url.txt
 tunnel_config.txt
+HomeSaver_ESP32_BLE/wifi_secrets.h
 *.log
 
 # Python caches

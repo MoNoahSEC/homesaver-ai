@@ -36,11 +36,22 @@
 #include <stdio.h>
 #include <string.h>
 
-// Optional compile-time Wi-Fi defaults (or configure anytime from Dashboard Settings -> Save Wi-Fi to ESP32)
+// Optional local compile-time Wi-Fi defaults (gitignored wifi_secrets.h) or Dashboard Settings -> Save Wi-Fi to ESP32
+#if defined(__has_include) && __has_include("wifi_secrets.h")
+#include "wifi_secrets.h"
+#endif
+#ifndef DEFAULT_WIFI_SSID
 #define DEFAULT_WIFI_SSID  ""
+#endif
+#ifndef DEFAULT_WIFI_PASS
 #define DEFAULT_WIFI_PASS  ""
+#endif
+#ifndef DEFAULT_CLOUD_URL
 #define DEFAULT_CLOUD_URL  ""
+#endif
+#ifndef ESP_DEVICE_KEY
 #define ESP_DEVICE_KEY     "homesaver-esp32"
+#endif
 
 // -------- PIN CONFIGURATION --------
 const int GAS_PIN    = 34;  // ADC1 pin (safe with BLE)
@@ -247,7 +258,10 @@ void loadPersistedConfig() {
   size_t pLen = prefs.getString("wPass", wifiPass, sizeof(wifiPass));
   if (pLen == 0) strncpy(wifiPass, DEFAULT_WIFI_PASS, sizeof(wifiPass) - 1);
   size_t uLen = prefs.getString("cUrl", cloudUrl, sizeof(cloudUrl));
-  if (uLen == 0) strncpy(cloudUrl, DEFAULT_CLOUD_URL, sizeof(cloudUrl) - 1);
+  if (uLen == 0 || strstr(cloudUrl, "localhost") != nullptr || strstr(cloudUrl, "127.0.0.1") != nullptr || strncmp(cloudUrl, "HTTPS://", 8) == 0) {
+    strncpy(cloudUrl, DEFAULT_CLOUD_URL, sizeof(cloudUrl) - 1);
+    cloudUrl[sizeof(cloudUrl) - 1] = '\0';
+  }
   prefs.end();
 }
 
