@@ -207,6 +207,7 @@ SHARED_STATE = {
     "telemetry": None,
     "everConnected": False,
     "offlineAlertSent": False,
+    "lastOfflineAlertAt": 0.0,
 }
 PENDING_COMMANDS = []
 WS_CLIENTS = {}  # {sock: threading.Lock()}
@@ -659,8 +660,12 @@ def maybe_auto_push_alarm(raw_tel: dict):
         trigger_server_ntfy_async(full_title, base_msg, "5")
 
 
+OFFLINE_PUSH_DELAY_SEC = 120.0
+OFFLINE_PUSH_COOLDOWN_SEC = 1800.0
+
+
 def _heartbeat_watchdog_loop():
-    """Fail-loud server heartbeat: alerts if ESP32 stops streaming for >30s (C-03)."""
+    """Server heartbeat: alerts gently if ESP32 stays offline >2m, with 30m anti-spam cooldown (C-03)."""
     while True:
         time.sleep(5.0)
         send_offline = False
@@ -672,16 +677,18 @@ def _heartbeat_watchdog_loop():
                 and not SHARED_STATE["offlineAlertSent"]
                 and not paused
                 and SHARED_STATE["updatedAt"] > 0
-                and (now - SHARED_STATE["updatedAt"]) >= OFFLINE_HEARTBEAT_SEC
+                and (now - SHARED_STATE["updatedAt"]) >= OFFLINE_PUSH_DELAY_SEC
+                and (now - SHARED_STATE["lastOfflineAlertAt"]) >= OFFLINE_PUSH_COOLDOWN_SEC
             ):
                 SHARED_STATE["offlineAlertSent"] = True
+                SHARED_STATE["lastOfflineAlertAt"] = now
                 send_offline = True
         if send_offline:
             title = "HomeSaver ESP32 OFFLINE"
-            msg = f"No telemetry received from ESP32 for over {int(OFFLINE_HEARTBEAT_SEC)} seconds. Gas monitoring may be interrupted!"
-            logger.error(msg)
-            trigger_native_web_push_async(title, msg, urgent=True, url="/")
-            trigger_server_ntfy_async(title, msg, "5")
+            msg = "ESP32 paused sending readings for over 2 minutes. Check power or Wi-Fi when ready."
+            logger.warning(msg)
+            trigger_native_web_push_async(title, msg, urgent=False, url="/")
+            trigger_server_ntfy_async(title, msg, "3")
             ws_broadcast({"type": "device_offline", "since": now})
 
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v38";
+const CACHE_NAME = "homesaver-pwa-v40";
 const ASSETS = [
   "/",
   "/index.html",
@@ -67,24 +67,29 @@ self.addEventListener("push", (event) => {
   }
 
   const isTestPush = title.includes("[TEST]");
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: "/icon-192.png?v=8",
-      badge: "/badge-96.png?v=8",
-      image: isTestPush ? "/notif-banner-test.png?v=7" : "/notif-banner-alert.png?v=7",
-      tag: isTestPush ? `homesaver-test-${Date.now()}` : (urgent ? "homesaver-urgent-alert" : "homesaver-info"),
-      renotify: true,
-      requireInteraction: urgent,
-      silent: !urgent,
-      vibrate: urgent ? [600, 140, 600, 140, 900] : [140],
-      actions: [
-        { action: "open", title: "Open HomeSaver" },
-        { action: "dismiss", title: "Acknowledge" },
-      ],
-      data: { url: targetUrl },
-    })
-  );
+  const upperTitle = title.toUpperCase();
+  const isStatusPush = upperTitle.includes("OFFLINE") || upperTitle.includes("ONLINE");
+  const notifOptions = {
+    body,
+    icon: "/icon-192.png?v=8",
+    badge: "/badge-96.png?v=8",
+    tag: isTestPush ? `homesaver-test-${Date.now()}` : (urgent && !isStatusPush ? "homesaver-urgent-alert" : "homesaver-info"),
+    renotify: urgent || isTestPush,
+    requireInteraction: urgent && !isStatusPush,
+    silent: !urgent && !isTestPush,
+    vibrate: urgent && !isStatusPush ? [600, 140, 600, 140, 900] : [140],
+    actions: [
+      { action: "open", title: "Open HomeSaver" },
+      { action: "dismiss", title: "Acknowledge" },
+    ],
+    data: { url: targetUrl },
+  };
+  if (isTestPush) {
+    notifOptions.image = "/notif-banner-test.png?v=8";
+  } else if (urgent && !isStatusPush) {
+    notifOptions.image = "/notif-banner-alert.png?v=8";
+  }
+  event.waitUntil(self.registration.showNotification(title, notifOptions));
 });
 
 // Automatically handle browser push subscription rotation (fixes H-02)
