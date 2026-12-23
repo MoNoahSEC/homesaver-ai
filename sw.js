@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v32";
+const CACHE_NAME = "homesaver-pwa-v33";
 const ASSETS = [
   "/",
   "/index.html",
@@ -73,8 +73,11 @@ self.addEventListener("push", (event) => {
       renotify: true,
       requireInteraction: urgent,
       silent: !urgent,
-      vibrate: urgent ? [500, 150, 500, 150, 700] : [120],
-      actions: [{ action: "open", title: "Open HomeSaver" }],
+      vibrate: urgent ? [600, 140, 600, 140, 900] : [140],
+      actions: [
+        { action: "open", title: "Open Dashboard" },
+        { action: "dismiss", title: "Acknowledge" },
+      ],
       data: { url: targetUrl },
     })
   );
@@ -98,6 +101,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  if (event.action === "dismiss") return;
   const targetUrl = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {

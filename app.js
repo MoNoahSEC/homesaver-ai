@@ -3686,18 +3686,42 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out (${Math.round(ms / 1000)}s)`)), ms)),
+  ]);
+}
+
+let hsNotifyTimer = null;
+function showHeadsUpNotification(title, body) {
+  const el = $("hsNotifyBanner");
+  if (!el) return;
+  if ($("hsNotifyTitle")) $("hsNotifyTitle").textContent = title || "HomeSaver Safety Alert";
+  if ($("hsNotifyText")) $("hsNotifyText").textContent = body || "";
+  if ($("hsNotifyTime")) $("hsNotifyTime").textContent = "NOW";
+  el.classList.add("show");
+  clearTimeout(hsNotifyTimer);
+  hsNotifyTimer = setTimeout(() => el.classList.remove("show"), 6500);
+  const closeBtn = $("hsNotifyClose");
+  if (closeBtn && !closeBtn.dataset.bound) {
+    closeBtn.dataset.bound = "1";
+    closeBtn.addEventListener("click", () => el.classList.remove("show"));
+  }
+}
+
 async function subscribeNativeWebPush(verbose = true) {
   const statusEl = $("nativePushStatus");
   state.lastPushError = "";
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-    state.lastPushError = "Background push requires HTTPS + Chrome/Safari PWA (Add to Home Screen on iOS).";
+    state.lastPushError = "Browser does not support Web Push.";
     if (statusEl && verbose) statusEl.textContent = state.lastPushError;
     return false;
   }
   try {
-    await navigator.serviceWorker.register("sw.js").catch(() => {});
-    const reg = await navigator.serviceWorker.ready;
-    const keyRes = await apiFetch("/api/push/vapid-key");
+    await withTimeout(navigator.serviceWorker.register("sw.js"), 3500, "ServiceWorker register").catch(() => {});
+    const reg = await withTimeout(navigator.serviceWorker.ready, 4000, "ServiceWorker ready");
+    const keyRes = await withTimeout(apiFetch("/api/push/vapid-key"), 4000, "VAPID key fetch");
     const keyData = await keyRes.json();
     if (!keyData || !keyData.publicKey) {
       state.lastPushError = "Server push key unavailable.";
@@ -3705,47 +3729,47 @@ async function subscribeNativeWebPush(verbose = true) {
       return false;
     }
     const expectedKey = urlBase64ToUint8Array(keyData.publicKey);
-    let sub = await reg.pushManager.getSubscription();
+    let sub = await withTimeout(reg.pushManager.getSubscription(), 3000, "PushManager check");
     if (sub && sub.options && sub.options.applicationServerKey) {
       const cur = new Uint8Array(sub.options.applicationServerKey);
       const same = cur.length === expectedKey.length && cur.every((b, i) => b === expectedKey[i]);
       if (!same) {
-        try { await sub.unsubscribe(); } catch (_) {}
+        try { await withTimeout(sub.unsubscribe(), 2500, "Unsubscribe"); } catch (_) {}
         sub = null;
       }
     }
     if (!sub) {
       try {
-        sub = await reg.pushManager.subscribe({
+        sub = await withTimeout(reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: expectedKey,
-        });
+        }), 5000, "Push subscribe");
       } catch (firstErr) {
         try {
-          const stale = await reg.pushManager.getSubscription();
-          if (stale) await stale.unsubscribe();
+          const stale = await withTimeout(reg.pushManager.getSubscription(), 2500, "Stale check");
+          if (stale) await withTimeout(stale.unsubscribe(), 2500, "Stale unsubscribe");
         } catch (_) {}
-        sub = await reg.pushManager.subscribe({
+        sub = await withTimeout(reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: expectedKey,
-        });
+        }), 5000, "Push subscribe retry");
       }
     }
-    const subRes = await apiFetch("/api/push/subscribe", {
+    const subRes = await withTimeout(apiFetch("/api/push/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(sub.toJSON()),
-    });
+    }), 4000, "Server subscribe");
     const subData = await subRes.json().catch(() => ({}));
     if (subRes.ok && subData.ok) {
-      if (statusEl) statusEl.textContent = `Native phone push active (${subData.subscribers || 1} device(s) linked, zero apps needed).`;
+      if (statusEl) statusEl.textContent = `Native phone push active (${subData.subscribers || 1} device(s) linked).`;
       return true;
     }
     state.lastPushError = subData.error || `Server rejected subscription (HTTP ${subRes.status}).`;
     if (statusEl && verbose) statusEl.textContent = state.lastPushError;
   } catch (e) {
-    state.lastPushError = e.message || "Open via HTTPS link to enable background push.";
-    if (statusEl && verbose) statusEl.textContent = `Push registration note: ${state.lastPushError}`;
+    state.lastPushError = e.message || "Push service unavailable in this browser.";
+    if (statusEl && verbose) statusEl.textContent = `Push note: ${state.lastPushError}`;
   }
   return false;
 }
@@ -3950,6 +3974,7 @@ async function connectWebSocket() {
           logEvent("ALERT", "ESP32 heartbeat timeout (>30s) — monitoring interrupted!");
           fetchSystemDiagnostics();
         } else if (msg.type === "test_alert") {
+          showHeadsUpNotification(msg.title || "HomeSaver Safety Alert", msg.body || "Live test alert received across connected devices.");
           triggerStrongPhoneAlert(true);
         } else if (msg.type === "ntfy_config" && typeof msg.topic === "string") {
           state.ntfyTopic = msg.topic;
@@ -4033,57 +4058,54 @@ async function sendRemotePhoneTestAlert() {
   };
   if (btn) btn.style.opacity = "0.75";
   unlockAudio();
-  setStatus("Sending test alert...");
+  setStatus("Sending alert across all channels...");
 
-  if (!("Notification" in window)) {
-    setStatus("This browser does not support OS notifications. Open in Chrome or Add to Home Screen.", true);
-    playEmergencySirenPulse();
-    if (btn) setTimeout(() => { btn.style.opacity = ""; }, 700);
-    return;
-  }
-  if (Notification.permission === "default") {
-    try { await Notification.requestPermission(); } catch (_) {}
+  let perm = ("Notification" in window) ? Notification.permission : "unsupported";
+  if (perm === "default") {
+    try { perm = await withTimeout(Notification.requestPermission(), 5000, "Permission"); } catch (_) {}
     updateNotifButtonState();
   }
-  if (Notification.permission === "denied") {
-    setStatus("Notifications are blocked in browser settings! Tap the lock/site icon next to the URL -> Permissions -> Notifications -> Allow.", true);
-    playEmergencySirenPulse();
-    if (navigator.vibrate) { try { navigator.vibrate([180, 80, 220]); } catch (_) {} }
-    if (btn) setTimeout(() => { btn.style.opacity = ""; }, 700);
-    return;
+
+  let thisDeviceSubscribed = false;
+  if (perm === "granted") {
+    thisDeviceSubscribed = await subscribeNativeWebPush(true);
   }
 
-  const thisDeviceSubscribed = await subscribeNativeWebPush(true);
   let pushSent = 0;
   let pushTotal = 0;
+  let ntfyOk = false;
   let serverErr = "";
   try {
-    const res = await apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const res = await withTimeout(apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }), 6500, "Server push");
     const data = await res.json().catch(() => ({}));
     pushSent = Number(data.sent || 0);
     pushTotal = Number(data.total || pushSent);
+    ntfyOk = Boolean(data.ntfyOk);
     serverErr = data.error || "";
   } catch (e) {
     serverErr = e.message || "Server unreachable";
   }
 
-  if (thisDeviceSubscribed && pushSent > 0) {
-    setStatus(`This device: Linked • Push sent to ${pushSent}/${pushTotal} device(s).`);
+  const liveSummary = `Gas: ${Math.round(state.gas || 0)} ADC · Temp: ${state.tempC != null ? Number(state.tempC).toFixed(1) + "°C" : "--"} · Fan: ${state.fanOn ? "ON" : "OFF"}\nChannels: WebPush ${pushSent}/${pushTotal}${ntfyOk ? " · ntfy ON" : ""}`;
+  showHeadsUpNotification("[TEST] HomeSaver Safety Alert", liveSummary);
+  playEmergencySirenPulse();
+  if (navigator.vibrate) { try { navigator.vibrate([260, 90, 260]); } catch (_) {} }
+
+  if (perm === "granted" && (!thisDeviceSubscribed || pushSent === 0)) {
+    sendNativePhoneNotification("[TEST] HomeSaver Safety Alert", liveSummary, true);
+  }
+
+  if (perm === "denied") {
+    setStatus(`Browser blocked OS notifications (Site Settings -> Notifications -> Allow). Sent to other devices (${pushSent}) + ntfy${ntfyOk ? " ✓" : ""}.`, true);
+  } else if (thisDeviceSubscribed && pushSent > 0) {
+    setStatus(`Delivered! Web Push ${pushSent}/${pushTotal}${ntfyOk ? " + ntfy native app ✓" : ""}.`);
+  } else if (ntfyOk) {
+    setStatus(`Delivered via ntfy native app ✓ (Browser push note: ${state.lastPushError || serverErr || "unavailable"}).`);
   } else {
-    sendNativePhoneNotification("[TEST] HomeSaver Alert", "Local test alert is active on this phone.", true);
-    if (!thisDeviceSubscribed) {
-      setStatus(`This phone push failed: ${state.lastPushError || "PushManager error"} (other devices: ${pushSent}). Local alert sent.`, true);
-    } else {
-      setStatus(`Local alert sent (${serverErr || "Push service rejected delivery"}).`, true);
-    }
+    setStatus(`Alert sent locally (${state.lastPushError || serverErr || "Browser push unavailable"}). For 100% guaranteed phone alerts, tap Phone Alerts Setup -> ntfy.`, true);
   }
-  if (navigator.vibrate) { try { navigator.vibrate([180, 80, 220]); } catch (_) {} }
-  if (state.ntfyTopic) {
-    sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered!", true);
-  }
-  logEvent("ALERT", thisDeviceSubscribed && pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : `Local test alert (${state.lastPushError || serverErr || "fallback"})`);
-  typeHeroMessage(thisDeviceSubscribed && pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Test alert sent — check Settings for exact phone status.", true, false);
-  setTimeout(() => { if (btn) btn.style.opacity = ""; }, 900);
+  logEvent("ALERT", `Test alert dispatched (WebPush ${pushSent}/${pushTotal}${ntfyOk ? ", ntfy OK" : ""})`);
+  setTimeout(() => { if (btn) btn.style.opacity = ""; }, 700);
 }
 
 function maybeShowMobileInstallBanner() {
@@ -4134,29 +4156,6 @@ function registerPwa() {
       requestWakeLock();
     }
   });
-  initLaunchSplash();
-}
-
-function initLaunchSplash() {
-  const splash = $("hsSplash");
-  if (!splash) return;
-  const orb = $("hsSplashOrb");
-  let dismissed = false;
-  const hideSplash = () => {
-    if (dismissed) return;
-    dismissed = true;
-    splash.classList.add("hide");
-    setTimeout(() => { try { splash.remove(); } catch (_) {} }, 500);
-  };
-  splash.addEventListener("click", () => {
-    if (orb) {
-      orb.classList.add("boost");
-      setTimeout(() => orb.classList.remove("boost"), 260);
-    }
-    if (navigator.vibrate) { try { navigator.vibrate(14); } catch (_) {} }
-    setTimeout(hideSplash, 220);
-  });
-  setTimeout(hideSplash, 2050);
 }
 
 async function syncHistoryFromServer() {

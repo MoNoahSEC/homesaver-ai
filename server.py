@@ -424,6 +424,9 @@ def get_lan_ip() -> str:
 
 # -------- NTFY & PUSH ALERTS (H-03, H-05, H-07, M-08) --------
 def load_ntfy_topic() -> str:
+    env_topic = re.sub(r"[^a-zA-Z0-9_-]", "", os.environ.get("HOMESAVER_NTFY_TOPIC", "").strip())
+    if env_topic:
+        return env_topic
     try:
         if os.path.exists(NTFY_CONFIG_FILE):
             with open(NTFY_CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -2415,22 +2418,22 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/push/test":
-            ws_broadcast({"type": "test_alert", "ts": time.time()})
-            sent, total = webpush_native.broadcast_web_push(
-                "[TEST] HomeSaver AI Alert Check",
-                "TEST ONLY: Lock-screen push is active for gas and high-temperature alerts.",
-                True,
-            )
+            with SYNC_LOCK:
+                tel = SHARED_STATE.get("telemetry") or {}
+            gas_v = int(tel.get("gas", 0) or 0)
+            temp_v = tel.get("tempC")
+            temp_txt = f"{float(temp_v):.1f}°C" if temp_v is not None else "--"
+            fan_txt = "ON" if tel.get("fan") else "OFF"
+            win_txt = "OPEN" if tel.get("window") else "CLOSED"
+            rich_title = "[TEST] HomeSaver Safety Alert"
+            rich_body = f"Gas: {gas_v} ADC · Temp: {temp_txt} · Fan: {fan_txt} · Window: {win_txt}\nAll live safety alert channels are active."
+            ws_broadcast({"type": "test_alert", "title": rich_title, "body": rich_body, "ts": time.time()})
+            sent, total = webpush_native.broadcast_web_push(rich_title, rich_body, True)
             diag = webpush_native.get_last_push_diagnostic()
             topic = load_ntfy_topic()
             ntfy_ok = False
             if topic:
-                ntfy_ok, _ = send_ntfy_push(
-                    topic,
-                    "[TEST] HomeSaver AI Alert Check",
-                    "TEST ONLY: Backup ntfy push is active.",
-                    "4",
-                )
+                ntfy_ok, _ = send_ntfy_push(topic, rich_title, rich_body, "5")
             if sent > 0 or ntfy_ok:
                 err_msg = ""
             elif total == 0:
