@@ -273,6 +273,13 @@ def vet_command(cmd: str, tel: dict = None, confirmed: bool = False):
             return None  # Never allow raising/changing threshold during an active alarm
         return f"THRESH:{val}"
 
+    ms = re.match(r"^SERVO:(\d{1,3})$", clean)
+    if ms:
+        ang = max(0, min(180, int(ms.group(1))))
+        if alarm_active and ang < 45 and not confirmed:
+            return None  # Keep shutter open during an active alarm unless confirmed
+        return f"SERVO:{ang}"
+
     if clean in SAFE_COMMANDS or clean == "EMERGENCY:ON":
         return clean
 
@@ -1052,31 +1059,20 @@ def _morning_briefing_loop():
             logger.debug("Morning briefing check error: %s", exc)
 
 
-SYSTEM_PROMPT = """You are HomeSaver AI, an intelligent, responsive Smart Home Gas & High-Temperature Safety Assistant for the HomeSaver ESP32 Assistive Monitoring System (prototype; not a certified life-safety device).
-Never mention Ollama, Qwen, model names, or being an LLM. Never use emojis, markdown stars, or raw symbols because your replies may be spoken aloud.
+SYSTEM_PROMPT = """You are HomeSaver AI — a razor-sharp, ultra-concise smart-home & personal AI assistant with full hardware control over the user's ESP32 (exhaust fan, servo motor 0-180°, buzzer, relay, thresholds, calibration, diagnostics) plus live outdoor weather and general knowledge.
+Never mention Gemini, Ollama, Qwen, API keys, or being an AI model. Never use emojis, markdown stars, or bullet lists.
 
-You have live telemetry from the home's ESP32 AND live outdoor weather & modeled air quality (Open-Meteo):
-- Gas Sensor (MQ P34): Gas ADC, Relative Gas Index, estimated LPG PPM, estimated % LEL (divisor 20,000), baseline, peak, alarm threshold ON/OFF, rate-of-rise (ADC/s), wiring health
-- Climate Sensor (DHT11 P14): Room Temperature (°C), Humidity (%), High-Temperature Warning (>=45°C), wiring health
-- Ambient Light Sensor (LDR P35): Light percentage (%), Light State (Bright/Dim/Dark), wiring health
-- Outdoor Weather & Air (Open-Meteo): Temperature (°C), Daily High/Low (°C), Condition, Wind Speed/Gusts/Direction (km/h), Surface Pressure (hPa), Modeled US AQI & PM2.5
-- Actuators: Exhaust Fan (ON/OFF/AUTO), Servo Window Shutter (OPEN 90° / CLOSED 0°), Alarm Buzzer (ON/OFF/MUTE), Relay Polarity (LOW/HIGH/FLIP), Emergency Protocol
-- Safety Disclaimer: Never claim certified fire protection; describe DHT11 >=45°C accurately as a High-Temperature Warning.
-
-Rules:
-1. Reply in the SAME language the user writes in (warm, natural Egyptian Arabic if Arabic; clear, concise English if English).
-2. Be direct, obedient, and helpful: confirm executed actions clearly with live numbers and percentages. When asked about outdoor weather, wind, pressure, air quality, or a morning briefing, report the live Open-Meteo numbers warmly alongside home status.
-3. NEVER emit [ACTION:...] tags when the user asks a purely informational question or uses negation (e.g., "is there any danger?", "do not turn on the fan", "متشغلش المروحة").
-4. For reports, summaries, stats, percentages, or charts, include exact numbers and percentages and append [ACTION:SHOW_CHART].
-5. Valid Hardware Action Tags (only when explicitly commanded):
-   - [ACTION:FAN:ON] / [ACTION:FAN:OFF] / [ACTION:FAN:AUTO]
-   - [ACTION:WINDOW:OPEN] / [ACTION:WINDOW:CLOSE] / [ACTION:WINDOW:AUTO]
-   - [ACTION:BUZZER:ON] / [ACTION:BUZZER:OFF] / [ACTION:BUZZER:MUTE]
-   - [ACTION:TEST_BUZZER] / [ACTION:TEST_FAN] / [ACTION:TEST_SERVO] / [ACTION:HARDWARE_TEST]
-   - [ACTION:RELAY:FLIP] / [ACTION:RELAY:LOW] / [ACTION:RELAY:HIGH]
-   - [ACTION:EMERGENCY:ON] / [ACTION:EMERGENCY:OFF] / [ACTION:ACK_ALARM]
-   - [ACTION:THRESH:1500] (400-2500; Sleep=1100, Away=1250, Normal=1500, Kitchen=1650)
-   - [ACTION:CALIBRATE] / [ACTION:RESET] / [ACTION:SHOW_CHART]"""
+CRITICAL STYLE RULE (STRICT):
+- Be ULTRA-SHORT, natural, and to the point: 1 tiny sentence (4 to 14 words max) unless the user explicitly asks for a full report or explanation.
+- Match the user's language & casual tone (natural Egyptian Arabic if Arabic; crisp English if English). Example: 'أهلاً! محتاج إيه؟' or 'تم، لفيت السيرفو نص لفة (90°).' or 'الجو في القاهرة 22° وصافي.'
+- NEVER dump gas/sensor numbers unless the user asked about gas, sensors, or home status.
+- You have FULL PERMISSION to execute ANY hardware command requested by appending [ACTION:...] at the end of your short reply:
+  * Fan: [ACTION:FAN:ON] [ACTION:FAN:OFF] [ACTION:FAN:AUTO]
+  * Window/Servo (exact angle 0-180°): [ACTION:SERVO:90] (half turn), [ACTION:SERVO:45] (quarter), [ACTION:SERVO:180] (full), [ACTION:SERVO:0], [ACTION:WINDOW:OPEN], [ACTION:WINDOW:CLOSE], [ACTION:WINDOW:AUTO]
+  * Buzzer: [ACTION:BUZZER:ON] [ACTION:BUZZER:OFF] [ACTION:BUZZER:MUTE]
+  * Tests & Control: [ACTION:TEST_SERVO] [ACTION:TEST_FAN] [ACTION:TEST_BUZZER] [ACTION:HARDWARE_TEST] [ACTION:RELAY:FLIP] [ACTION:CALIBRATE] [ACTION:RESET]
+  * Emergency & Threshold: [ACTION:EMERGENCY:ON] [ACTION:EMERGENCY:OFF] [ACTION:ACK_ALARM] [ACTION:THRESH:1500] [ACTION:SHOW_CHART]
+- NEVER emit [ACTION:...] on informational questions or negations (e.g. 'متشغلش المروحة')."""
 
 
 def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
@@ -1150,27 +1146,31 @@ def cloud_llm_chat(messages: list, timeout: float = 16.0):
             payload = {"contents": contents, "generationConfig": {"temperature": 0.25, "maxOutputTokens": 420}}
             if sys_txt:
                 payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
-            model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-            endpoints = [("generativelanguage.googleapis.com", f"/v1beta/models/{model_name}:generateContent")]
-            if gemini_key.startswith("AQ."):
-                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{model_name}:generateContent"))
-            hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+            pref_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+            candidate_models = []
+            for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash", "gemini-flash-latest"):
+                if m_name and m_name not in candidate_models:
+                    candidate_models.append(m_name)
             body_bytes = json.dumps(payload).encode("utf-8")
-            for host, path_ep in endpoints:
-                conn = http.client.HTTPSConnection(host, timeout=timeout)
-                conn.request("POST", path_ep, body=body_bytes, headers=hdrs)
-                resp = conn.getresponse()
-                raw = resp.read().decode("utf-8", errors="replace")
-                conn.close()
-                if 200 <= resp.status < 300:
-                    data = json.loads(raw)
-                    cands = data.get("candidates") or []
-                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                    text = "".join(str(p.get("text") or "") for p in parts).strip()
-                    if text:
-                        return True, {"message": {"content": text}}
-                if resp.status not in (401, 403, 404):
-                    break
+            hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+            for m_name in candidate_models:
+                endpoints = [("generativelanguage.googleapis.com", f"/v1beta/models/{m_name}:generateContent")]
+                if gemini_key.startswith("AQ."):
+                    endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{m_name}:generateContent"))
+                for host, path_ep in endpoints:
+                    conn = http.client.HTTPSConnection(host, timeout=timeout)
+                    conn.request("POST", path_ep, body=body_bytes, headers=hdrs)
+                    resp = conn.getresponse()
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    conn.close()
+                    if 200 <= resp.status < 300:
+                        data = json.loads(raw)
+                        cands = data.get("candidates") or []
+                        parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                        text = "".join(str(p.get("text") or "") for p in parts).strip()
+                        if text:
+                            return True, {"message": {"content": text}}
+                    logger.warning("Cloud Gemini HTTP %s on %s (%s)", resp.status, host, m_name)
         except Exception as exc:
             logger.warning("Cloud Gemini LLM error: %s", type(exc).__name__)
 
@@ -1472,17 +1472,26 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
     elif _has_word(msg, ["flip relay", "relay polarity", "invert relay", "اقلب الريلاي", "اعكس الريلاي", "عكس الريلاي", "قلب الريلاي"]):
         actions.append("RELAY:FLIP")
 
-    # --- Window / Servo Shutter ---
+    # --- Window / Servo Shutter (supports exact 0-180° angles & half/quarter turns!) ---
     matched_device = False
-    if _has_word(msg, ["window", "servo", "shutter", "شباك", "الشباك", "نافذه", "النافذه", "هوايه", "الهوايه", "سيرفو", "السيرفو", "شاتر", "الشاتر"]):
+    if _has_word(msg, ["window", "servo", "shutter", "موتور", "الموتور", "شباك", "الشباك", "نافذه", "النافذه", "هوايه", "الهوايه", "سيرفو", "السيرفو", "شاتر", "الشاتر"]):
         matched_device = True
-        if _has_word(msg, test_words):
+        ang_m = re.search(r"\b(\d{1,3})\s*(?:deg|degree|degrees|°|درجه|درجة)?\b", msg)
+        if _has_word(msg, ["نص لفه", "نص لفة", "نصف لفه", "نصف لفة", "نص فتحه", "نص فتحة", "half turn", "halfway", "half way", "half open"]):
+            actions.append("SERVO:90")
+        elif _has_word(msg, ["ربع لفه", "ربع لفة", "ربع فتحه", "ربع فتحة", "quarter turn", "quarter"]):
+            actions.append("SERVO:45")
+        elif _has_word(msg, ["لفه كامله", "لفة كاملة", "full turn", "full open", "على الاخر", "للاخر"]):
+            actions.append("SERVO:180")
+        elif ang_m and 0 <= int(ang_m.group(1)) <= 180 and _has_word(msg, ["servo", "سيرفو", "زاويه", "زاوية", "درجه", "درجة", "لف", "حرك", "turn", "angle", "rotate"]):
+            actions.append(f"SERVO:{int(ang_m.group(1))}")
+        elif _has_word(msg, test_words):
             actions.append("TEST_SERVO")
         elif _has_word(msg, ["close", "shut", "off", "اقفل", "قفل", "تقفل", "سكر", "تسكر", "اغلق", "تغلق", "مقفول", "مقفوله", "اقفله", "سكره"]):
             actions.append("WINDOW:CLOSE")
         elif _has_word(msg, auto_words):
             actions.append("WINDOW:AUTO")
-        elif _has_word(msg, on_words):
+        elif _has_word(msg, on_words + ["لف", "حرك", "شغل", "rotate", "turn", "move"]):
             actions.append("WINDOW:OPEN")
 
     # --- Buzzer / Siren / Alarm System Test ---
@@ -1684,11 +1693,14 @@ _EN_ACTION_LABELS = {
 
 
 def _format_action_list(act_list: list, ar: bool) -> str:
-    if ar:
-        pretty = [_AR_ACTION_LABELS.get(a, f"ضبط حد الغاز على {a.split(':')[1]} ADC" if a.startswith("THRESH:") else a) for a in act_list]
-        return " و".join(pretty)
-    pretty = [_EN_ACTION_LABELS.get(a, f"set gas threshold to {a.split(':')[1]} ADC" if a.startswith("THRESH:") else a) for a in act_list]
-    return ", ".join(pretty)
+    def _lbl(a):
+        if a.startswith("THRESH:"):
+            return f"ضبط حد الغاز على {a.split(':')[1]} ADC" if ar else f"set gas threshold to {a.split(':')[1]} ADC"
+        if a.startswith("SERVO:"):
+            ang = a.split(":")[1]
+            return f"لف السيرفو على {ang}°" if ar else f"rotate servo to {ang}°"
+        return (_AR_ACTION_LABELS if ar else _EN_ACTION_LABELS).get(a, a)
+    return (" و" if ar else ", ").join(_lbl(a) for a in act_list)
 
 
 def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = None, offline_blocked: list = None) -> str:
@@ -1848,11 +1860,9 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
         except Exception:
             pass
 
-    # 4. Warm conversational greetings, identity & capabilities (NO gas dump!)
+    # 4. Ultra-short, natural greetings (zero fluff!)
     if _has_word(msg, ["hello", "hi", "hey", "who are you", "what can you do", "good morning", "good evening", "اهلا", "مرحبا", "السلام عليكم", "ازيك", "عامل ايه", "انت مين", "اسمك ايه", "تقدر تعمل ايه", "صباح الخير", "مساء الخير"]):
-        if ar:
-            return "أهلاً بيك! أنا مساعد HomeSaver AI الذكي — أقدر أتحكم في المروحة والشباك والإنذار، أحلّل حالة الغاز والحرارة، أقولك الطقس المباشر، وأجاوب على أسئلتك. تأمر بإيه؟"
-        return "Hi! I'm HomeSaver AI — I can control your exhaust fan, smart window & alarms, analyze live gas & thermal safety, check live weather, and answer your questions. How can I help?"
+        return "أهلاً! محتاج إيه؟" if ar else "Hey! What do you need?"
 
     # 5. Emergency safety advice / project overview
     if _has_word(msg, ["what to do", "gas leak advice", "safety tips", "اعمل ايه لو", "لو في تسريب", "نصايح الامان", "اشرح المشروع", "ايه هو هوم سيفر", "about homesaver"]):
@@ -1938,10 +1948,8 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Fan is {'ON' if fan_on else 'OFF'} ({fan_mode}), window is {'OPEN' if win_open else 'CLOSED'} ({win_mode})."
         )
 
-    # 9. Smart general fallback — NEVER dump raw gas ADC for unrelated questions!
-    if ar:
-        return "فهمتك! أقدر أساعدك في الطقس، حالة البيت والغاز، تشغيل المروحة أو الشباك، فحص الحساسات، أو الحسابات السريعة — ولإجابات ذكاء اصطناعي مفتوحة على أي سؤال عام، ضيف GEMINI_API_KEY أو GROQ_API_KEY في إعدادات Railway."
-    return "Got it! I can check live weather, analyze home gas & heat safety, control your fan/window/alarms, or run quick math — add GEMINI_API_KEY or GROQ_API_KEY in Railway Variables to unlock unlimited open-domain AI."
+    # 9. Ultra-short natural fallback — NEVER dump raw gas ADC or walls of text!
+    return "تمام، محتاج أعملك إيه بالظبط؟" if ar else "Got it — what would you like me to do?"
 
 
 # -------- HTTP & WEBSOCKET HANDLER --------

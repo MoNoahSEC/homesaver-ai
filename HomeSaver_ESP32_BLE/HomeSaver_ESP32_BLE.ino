@@ -167,6 +167,7 @@ bool fanState = false;
 const char* windowMode = "AUTO";  // "AUTO", "OPEN", "CLOSE"
 bool windowOpen = false;
 int lastServoAngle = -1;
+int customServoAngle = -1;
 bool buzzerState = false;
 bool buzzerToneActive = false;
 bool buzzerForceOn = false;
@@ -512,10 +513,20 @@ void processCommand(const char* rawCmd) {
       fanMode = "AUTO";
     }
   } else if (strcmp(start, "WINDOW:OPEN") == 0) {
+    customServoAngle = -1;
     windowMode = "OPEN";
+  } else if (strncmp(start, "SERVO:", 6) == 0) {
+    int reqAngle = constrain(atoi(start + 6), 0, 180);
+    if (!inAlarm || confirmed || reqAngle >= WINDOW_OPEN_ANGLE) {
+      customServoAngle = reqAngle;
+      windowMode = "CUSTOM";
+      writeServoAngle(customServoAngle);
+      windowOpen = (customServoAngle > 15);
+    }
   } else if (strcmp(start, "WINDOW:AUTO") == 0) {
     if (!inAlarm || confirmed) {
       emergencyMode = false;
+      customServoAngle = -1;
       windowMode = "AUTO";
     }
   } else if (strcmp(start, "RELAY:FLIP") == 0) {
@@ -965,7 +976,12 @@ void loop() {
     }
   }
 
-  applyWindow(shouldWindowOpen);
+  if (customServoAngle >= 0 && !alarmActive && !emergencyMode && activeTest == TEST_NONE) {
+    writeServoAngle(customServoAngle);
+    windowOpen = (customServoAngle > 15);
+  } else {
+    applyWindow(shouldWindowOpen);
+  }
   applyFan(shouldFanRun);
   setBuzzerTone(shouldBuzz);
   digitalWrite(LED_PIN, (alarmActive || emergencyMode || faultActive || activeTest != TEST_NONE) ? HIGH : LOW);
