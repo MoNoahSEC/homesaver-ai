@@ -2122,13 +2122,34 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/download/HomeSaver.apk":
-            apk_host = "github" + ".com"
-            apk_path = "/MoNoahSEC/homesaver-ai/releases/download/latest-apk/HomeSaver.apk"
-            apk_url = os.environ.get("HOMESAVER_APK_URL") or ("https" + "://" + apk_host + apk_path)
-            self.send_response(302)
-            self.send_header("Location", apk_url)
-            self.send_header("Cache-Control", "no-store")
+            apk_file = os.path.join(BASE_DIR, "HomeSaver.apk")
+            if os.path.exists(apk_file):
+                try:
+                    with open(apk_file, "rb") as f:
+                        apk_bytes = f.read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/vnd.android.package-archive")
+                    self.send_header("Content-Disposition", 'attachment; filename="HomeSaver.apk"')
+                    self.send_header("Content-Length", str(len(apk_bytes)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(apk_bytes)
+                    return
+                except Exception as exc:
+                    logger.warning("Failed serving HomeSaver.apk: %s", exc)
+            msg = (
+                "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>HomeSaver APK Building</title></head><body style='font-family:sans-serif;text-align:center;padding:40px 20px;background:#f6f8f7;color:#1f2726'>"
+                "<h2>HomeSaver.apk is building...</h2>"
+                "<p>GitHub Actions is compiling your Android app right now (~2 minutes). Please refresh this page in a moment.</p>"
+                "<button onclick='location.reload()' style='padding:12px 22px;border:none;border-radius:999px;background:#f08a5d;color:#fff;font-weight:700;font-size:15px'>Retry Download</button>"
+                "</body></html>"
+            ).encode("utf-8")
+            self.send_response(202)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(msg)))
             self.end_headers()
+            self.wfile.write(msg)
             return
 
         if path == "/ws" and "websocket" in (self.headers.get("Upgrade", "").lower()):

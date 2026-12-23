@@ -26,7 +26,15 @@ public class HomeSaverAlertService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        startForeground(AlertNotifier.FG_NOTIFICATION_ID, AlertNotifier.buildForegroundNotification(this));
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            startForeground(
+                AlertNotifier.FG_NOTIFICATION_ID,
+                AlertNotifier.buildForegroundNotification(this),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            );
+        } else {
+            startForeground(AlertNotifier.FG_NOTIFICATION_ID, AlertNotifier.buildForegroundNotification(this));
+        }
     }
 
     @Override

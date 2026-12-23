@@ -33,17 +33,17 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --no-daemon
 
-      - name: Rename APK to HomeSaver.apk
+      - name: Copy HomeSaver.apk to repo root
         run: cp android-app/app/build/outputs/apk/debug/app-debug.apk HomeSaver.apk
 
-      - name: Publish direct 1-tap HomeSaver.apk Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit HomeSaver.apk directly so Railway serves it with zero 404
         run: |
-          if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk HomeSaver.apk --clobber
-          else
-            gh release create latest-apk HomeSaver.apk --title "HomeSaver Android App" --notes "Direct 1-tap standalone Android APK with independent HomeSaver notifications."
+          git config user.name "HomeSaver Builder"
+          git config user.email "homesaver-bot@users.noreply.github.com"
+          git add -f HomeSaver.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: publish built HomeSaver.apk [skip ci]"
+            git push
           fi
 
       - name: Upload HomeSaver.apk Artifact
