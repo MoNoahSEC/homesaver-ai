@@ -789,6 +789,29 @@
                   <div class="section-hint" id="settingsAlertStatus" style="margin-top:10px;font-weight:600;color:#1d645b"></div>
                 </div>
 
+                <div class="panel-card settings-clean-card" id="googleAccountCard">
+                  <div class="settings-card-head">
+                    <div>
+                      <h3 class="section-title" style="font-size:15px">Google Account</h3>
+                      <div class="section-hint" id="googleAccountHint">Sign in with Google to personalize HomeSaver AI</div>
+                    </div>
+                  </div>
+                  <div id="googleSignedOutWrap" style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
+                    <div id="googleBtnContainer"></div>
+                    <div class="section-hint" id="googleSetupNote" style="display:none">Add <code>GOOGLE_CLIENT_ID</code> env var on Railway to enable Google Sign-In.</div>
+                  </div>
+                  <div id="googleSignedInWrap" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                      <img id="googleUserAvatar" src="" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid #d7e2dd" />
+                      <div style="min-width:0">
+                        <div id="googleUserName" style="font-size:13.5px;font-weight:800;color:#1b2623"></div>
+                        <div id="googleUserEmail" style="font-size:11.5px;color:#546460;overflow:hidden;text-overflow:ellipsis"></div>
+                      </div>
+                    </div>
+                    <button class="pill-btn" id="googleSignOutBtn" type="button">Sign Out</button>
+                  </div>
+                </div>
+
                 <div class="panel-card settings-clean-card">
                   <div class="settings-card-head">
                     <div>
@@ -1560,7 +1583,7 @@
 
   <script src="js/metrics.js?v=34"></script>
   <script src="js/auth.js?v=34"></script>
-  <script src="app.js?v=37"></script>
+  <script src="app.js?v=38"></script>
   <script src="js/miniapps.js?v=2"></script>
 </body>
 </html>

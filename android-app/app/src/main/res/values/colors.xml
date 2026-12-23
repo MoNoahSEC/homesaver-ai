@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hs_w_text">#14201D</color>
+    <color name="hs_w_text_sub">#3E4F4A</color>
+    <color name="hs_w_label">#52645F</color>
+    <color name="hs_w_score_text">#0F5744</color>
+    <color name="hs_w_accent_text">#9F451C</color>
+    <color name="hs_w_lavender_text">#4D3B68</color>
+    <color name="hs_w_blue_text">#244970</color>
+    <color name="hs_w_olive_text">#33543A</color>
+    <color name="hs_w_icon_main">#1C2A26</color>
+    <color name="hs_w_icon_coral">#C95A2B</color>
+</resources>

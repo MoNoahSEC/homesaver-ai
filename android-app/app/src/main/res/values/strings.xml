@@ -8,4 +8,9 @@
     <string name="sc_controls_long">Quick Controls</string>
     <string name="sc_timer_short">Timer</string>
     <string name="sc_timer_long">Smart Timer</string>
+    <string name="w_live_desc">Translucent live safety dashboard with Talk AI, Ventilate, and Mute</string>
+    <string name="w_orb_desc">Minimal glass pill to talk to HomeSaver AI right from your home screen</string>
+    <string name="w_scenes_desc">One-tap glass scene controls: Vent, Sleep, Auto, and Mute</string>
+    <string name="w_pulse_desc">Compact glass safety score, gas reading, and indoor temperature card</string>
+    <string name="w_apps_desc">Quick launch glass bar for Controls, Window Dial, Timer, and Coach</string>
 </resources>

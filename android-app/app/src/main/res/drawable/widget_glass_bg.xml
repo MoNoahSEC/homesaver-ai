@@ -3,8 +3,8 @@
     <corners android:radius="26dp" />
     <gradient
         android:angle="135"
-        android:centerColor="#A6FFFFFF"
-        android:endColor="#9CFDEEE5"
-        android:startColor="#B4EFF6F3" />
+        android:centerColor="#5CFFFFFF"
+        android:endColor="#5CFDE9DC"
+        android:startColor="#66E7F2ED" />
     <stroke android:width="1.2dp" android:color="#80FFFFFF" />
 </shape>

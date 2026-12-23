@@ -5,56 +5,25 @@
     android:background="@drawable/widget_glass_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="8dp">
+    android:padding="7dp">
 
-    <LinearLayout
-        android:id="@+id/wa_btn_controls"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_sliders" android:contentDescription="Controls" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Controls" android:textColor="#18685A" android:textSize="9.5sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/wa_btn_controls" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Controls" android:src="@drawable/ic_hs_sliders" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Controls" android:textColor="@color/hs_w_score_text" android:textSize="9.5sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/wa_btn_servo"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_window" android:contentDescription="Window" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Window" android:textColor="#5B4875" android:textSize="9.5sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/wa_btn_servo" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Window" android:src="@drawable/ic_hs_window" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Window" android:textColor="@color/hs_w_lavender_text" android:textSize="9.5sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/wa_btn_timer"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_timer" android:contentDescription="Timer" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Timer" android:textColor="#2C527A" android:textSize="9.5sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/wa_btn_timer" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Timer" android:src="@drawable/ic_hs_timer" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Timer" android:textColor="@color/hs_w_blue_text" android:textSize="9.5sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/wa_btn_coach"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_book" android:contentDescription="Coach" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Coach" android:textColor="#3C5E42" android:textSize="9.5sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/wa_btn_coach" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Coach" android:src="@drawable/ic_hs_book" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Coach" android:textColor="@color/hs_w_olive_text" android:textSize="9.5sp" android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

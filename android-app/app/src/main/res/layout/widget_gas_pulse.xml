@@ -8,32 +8,16 @@
     android:orientation="vertical"
     android:padding="13dp">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_hs_orb" android:contentDescription="HomeSaver" />
-        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:text="Safety" android:textColor="#4B5D57" android:textSize="11.5sp" android:textStyle="bold" />
-        <TextView android:id="@+id/wp_status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/widget_score_pill" android:paddingLeft="8dp" android:paddingTop="2dp" android:paddingRight="8dp" android:paddingBottom="2dp" android:text="Standby" android:textColor="#125C49" android:textSize="9.5sp" android:textStyle="bold" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:contentDescription="HomeSaver" android:src="@drawable/ic_hs_orb" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:layout_weight="1" android:text="Safety" android:textColor="@color/hs_w_text_sub" android:textSize="11.5sp" android:textStyle="bold" />
+        <TextView android:id="@+id/wp_status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/widget_score_pill" android:paddingLeft="8dp" android:paddingTop="2dp" android:paddingRight="8dp" android:paddingBottom="2dp" android:text="Live" android:textColor="@color/hs_w_score_text" android:textSize="9.5sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/wp_score"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="--%"
-        android:textColor="#16211E"
-        android:textSize="30sp"
-        android:textStyle="bold" />
+    <TextView android:id="@+id/wp_score" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="--%" android:textColor="@color/hs_w_text" android:textSize="30sp" android:textStyle="bold" />
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
-        <TextView android:id="@+id/wp_gas" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="-- ADC" android:textColor="#3A4A45" android:textSize="11sp" android:textStyle="bold" />
-        <TextView android:id="@+id/wp_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-- C" android:textColor="#A64B21" android:textSize="11sp" android:textStyle="bold" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal">
+        <TextView android:id="@+id/wp_gas" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="-- ADC" android:textColor="@color/hs_w_text_sub" android:textSize="11sp" android:textStyle="bold" />
+        <TextView android:id="@+id/wp_temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-- C" android:textColor="@color/hs_w_accent_text" android:textSize="11sp" android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

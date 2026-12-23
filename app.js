@@ -4555,7 +4555,7 @@ function initSettingsNavigation() {
     if (dlBtn) {
       dlBtn.style.display = "inline-flex";
       const sp = dlBtn.querySelector("span");
-      if (sp) sp.textContent = "Update Android APK (v2.0)";
+      if (sp) sp.textContent = "Update Android APK (v2.1)";
     }
     if ($("nativeApkActiveBadge")) $("nativeApkActiveBadge").style.display = "inline-flex";
     if ($("settingsAppModeVal")) $("settingsAppModeVal").textContent = "Native Android APK";
@@ -5221,7 +5221,97 @@ function handleLaunchShortcuts(rawUrl) {
 }
 window.__homesaverOpenShortcut = handleLaunchShortcuts;
 
+function renderGoogleAccountUi(user) {
+  const outWrap = $("googleSignedOutWrap");
+  const inWrap = $("googleSignedInWrap");
+  if (!outWrap || !inWrap) return;
+  if (user && user.email) {
+    outWrap.style.display = "none";
+    inWrap.style.display = "flex";
+    if ($("googleUserName")) $("googleUserName").textContent = user.name || "HomeSaver User";
+    if ($("googleUserEmail")) $("googleUserEmail").textContent = user.email;
+    const av = $("googleUserAvatar");
+    if (av) {
+      if (user.picture) { av.src = user.picture; av.style.display = "block"; }
+      else av.style.display = "none";
+    }
+    if ($("googleAccountHint")) $("googleAccountHint").textContent = "Signed in with Google";
+  } else {
+    outWrap.style.display = "flex";
+    inWrap.style.display = "none";
+    if ($("googleAccountHint")) $("googleAccountHint").textContent = "Sign in with Google to personalize HomeSaver AI";
+  }
+}
+
+async function initGoogleSignIn() {
+  if (!$("googleAccountCard")) return;
+  const savedRaw = (() => { try { return localStorage.getItem("homesaver_google_user"); } catch (_) { return null; } })();
+  if (savedRaw) {
+    try { renderGoogleAccountUi(JSON.parse(savedRaw)); } catch (_) {}
+  }
+  const signOutBtn = $("googleSignOutBtn");
+  if (signOutBtn) {
+    signOutBtn.addEventListener("click", () => {
+      try { localStorage.removeItem("homesaver_google_user"); } catch (_) {}
+      renderGoogleAccountUi(null);
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        try { window.google.accounts.id.disableAutoSelect(); } catch (_) {}
+      }
+    });
+  }
+  try {
+    const res = await fetch("/api/auth/google/config");
+    if (!res.ok) return;
+    const cfg = await res.json();
+    if (!cfg || !cfg.enabled || !cfg.clientId) {
+      if ($("googleSetupNote")) $("googleSetupNote").style.display = "block";
+      return;
+    }
+    const mountBtn = () => {
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+      window.google.accounts.id.initialize({
+        client_id: cfg.clientId,
+        callback: async (resp) => {
+          if (!resp || !resp.credential) return;
+          try {
+            const authRes = await fetch("/api/auth/google", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ credential: resp.credential }),
+            });
+            const data = await authRes.json();
+            if (authRes.ok && data && data.ok && data.user) {
+              try { localStorage.setItem("homesaver_google_user", JSON.stringify(data.user)); } catch (_) {}
+              renderGoogleAccountUi(data.user);
+            }
+          } catch (_) {}
+        },
+      });
+      const container = $("googleBtnContainer");
+      if (container) {
+        container.innerHTML = "";
+        window.google.accounts.id.renderButton(container, {
+          theme: "outline",
+          size: "large",
+          shape: "pill",
+          text: "signin_with",
+        });
+      }
+    };
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      mountBtn();
+    } else {
+      const s = document.createElement("script");
+      s.src = "https://accounts.google.com/gsi/client";
+      s.async = true;
+      s.defer = true;
+      s.onload = mountBtn;
+      document.head.appendChild(s);
+    }
+  } catch (_) {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   init();
-  setTimeout(() => handleLaunchShortcuts(), 240);
+  setTimeout(() => { handleLaunchShortcuts(); initGoogleSignIn(); }, 240);
 });

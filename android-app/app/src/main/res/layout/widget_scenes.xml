@@ -5,56 +5,25 @@
     android:background="@drawable/widget_glass_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="8dp">
+    android:padding="7dp">
 
-    <LinearLayout
-        android:id="@+id/ws_btn_vent"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_wind" android:contentDescription="Vent" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Vent" android:textColor="#1B2623" android:textSize="10sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/ws_btn_vent" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Vent" android:src="@drawable/ic_hs_wind" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Vent" android:textColor="@color/hs_w_text" android:textSize="10sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/ws_btn_sleep"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_moon" android:contentDescription="Sleep" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Sleep" android:textColor="#4B3E5E" android:textSize="10sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/ws_btn_sleep" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Sleep" android:src="@drawable/ic_hs_moon" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Sleep" android:textColor="@color/hs_w_lavender_text" android:textSize="10sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/ws_btn_auto"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginEnd="5dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_auto" android:contentDescription="Auto" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Auto" android:textColor="#18685A" android:textSize="10sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/ws_btn_auto" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="5dp" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Auto" android:src="@drawable/ic_hs_auto" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Auto" android:textColor="@color/hs_w_score_text" android:textSize="10sp" android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/ws_btn_mute"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:background="@drawable/widget_glass_tile"
-        android:gravity="center"
-        android:orientation="vertical">
-        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_hs_mute" android:contentDescription="Mute" />
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Mute" android:textColor="#A64B21" android:textSize="10sp" android:textStyle="bold" />
+    <LinearLayout android:id="@+id/ws_btn_mute" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/widget_glass_tile" android:gravity="center" android:orientation="vertical" android:padding="4dp">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:contentDescription="Mute" android:src="@drawable/ic_hs_mute" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="Mute" android:textColor="@color/hs_w_accent_text" android:textSize="10sp" android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

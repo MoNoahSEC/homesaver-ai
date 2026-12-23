@@ -2408,11 +2408,12 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; "
-            "script-src 'self' https://unpkg.com; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
+            "script-src 'self' https://unpkg.com https://accounts.google.com; "
+            "style-src 'self' 'unsafe-inline' https://accounts.google.com; "
+            "img-src 'self' data: blob: https://lh3.googleusercontent.com; "
             "media-src 'self' blob: data:; "
-            "connect-src 'self' ws: wss: https://unpkg.com; "
+            "connect-src 'self' ws: wss: https://unpkg.com https://accounts.google.com; "
+            "frame-src 'self' https://accounts.google.com; "
             "worker-src 'self'; "
             "frame-ancestors 'none';",
         )
@@ -2654,6 +2655,11 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             self._send_json({"ok": True, "token": API_TOKEN})
             return
 
+        if path == "/api/auth/google/config":
+            gid = _clean_env_key("GOOGLE_CLIENT_ID")
+            self._send_json({"enabled": bool(gid), "clientId": gid})
+            return
+
         # All other /api/* endpoints require valid X-HomeSaver-Token (C-02)
         if path.startswith("/api/"):
             if not self._authorized():
@@ -2864,6 +2870,40 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # Pairing endpoint (rate-limited, no prior token required)
+        if path == "/api/auth/google":
+            gid = _clean_env_key("GOOGLE_CLIENT_ID")
+            if not gid:
+                self._send_json({"error": "GOOGLE_CLIENT_ID not configured on server"}, status=503)
+                return
+            cred = str(body.get("credential") or "").strip()
+            if not cred:
+                self._send_json({"error": "Missing Google credential"}, status=400)
+                return
+            try:
+                q_tok = urllib.parse.quote(cred, safe="")
+                info = _http_get_json(f"https://oauth2.googleapis.com/tokeninfo?id_token={q_tok}", timeout=6.0)
+                if not isinstance(info, dict):
+                    self._send_json({"error": "Invalid Google token"}, status=401)
+                    return
+                if info.get("aud") != gid:
+                    self._send_json({"error": "Google token audience mismatch"}, status=401)
+                    return
+                if str(info.get("email_verified", "")).lower() != "true":
+                    self._send_json({"error": "Google email not verified"}, status=401)
+                    return
+                user_profile = {
+                    "sub": str(info.get("sub") or ""),
+                    "name": str(info.get("name") or info.get("given_name") or "HomeSaver User"),
+                    "email": str(info.get("email") or ""),
+                    "picture": str(info.get("picture") or ""),
+                }
+                self._send_json({"ok": True, "user": user_profile, "token": API_TOKEN})
+                return
+            except Exception as exc:
+                logger.warning("Google Sign-In verification failed: %s", exc)
+                self._send_json({"error": "Google verification failed"}, status=401)
+                return
+
         if path == "/api/auth/pair":
             ip = self.client_address[0] or "unknown"
             now = time.time()

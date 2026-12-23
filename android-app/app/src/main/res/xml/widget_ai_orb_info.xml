@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/w_orb_desc"
     android:initialLayout="@layout/widget_ai_orb"
     android:minHeight="48dp"
-    android:minWidth="160dp"
+    android:minResizeWidth="140dp"
+    android:minWidth="180dp"
+    android:previewLayout="@layout/widget_ai_orb"
     android:resizeMode="horizontal"
     android:targetCellHeight="1"
     android:targetCellWidth="3"
