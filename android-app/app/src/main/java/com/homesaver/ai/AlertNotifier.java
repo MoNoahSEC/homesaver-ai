@@ -17,11 +17,12 @@ import android.os.Build;
 import androidx.core.app.NotificationCompat;
 
 public final class AlertNotifier {
-    public static final String CHANNEL_URGENT = "homesaver_emergency_alarm_v2";
-    public static final String CHANNEL_INFO = "homesaver_status_test_v2";
-    public static final String CHANNEL_MONITOR = "homesaver_monitor_fg_v1";
+    public static final String CHANNEL_URGENT = "homesaver_emergency_alarm_v3";
+    public static final String CHANNEL_INFO = "homesaver_status_test_v3";
+    public static final String CHANNEL_MONITOR = "homesaver_monitor_fg_v2";
     public static final int FG_NOTIFICATION_ID = 1001;
-    private static int nextAlertId = 2000;
+    public static final int URGENT_ALERT_ID = 2001;
+    public static final int INFO_ALERT_ID = 2002;
 
     private AlertNotifier() {}
 
@@ -29,6 +30,18 @@ public final class AlertNotifier {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+
+        // Clean up legacy channels that had icon badges enabled by default
+        String[] legacyChannels = new String[]{
+            "homesaver_emergency_alarm",
+            "homesaver_emergency_alarm_v2",
+            "homesaver_status_test",
+            "homesaver_status_test_v2",
+            "homesaver_monitor_fg_v1"
+        };
+        for (String oldId : legacyChannels) {
+            try { nm.deleteNotificationChannel(oldId); } catch (Exception ignored) {}
+        }
 
         Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
         if (alarmSound == null) {
@@ -51,6 +64,7 @@ public final class AlertNotifier {
         urgent.setVibrationPattern(new long[]{0, 700, 150, 700, 150, 1000, 200, 700});
         urgent.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         urgent.setSound(alarmSound, alarmAttrs);
+        urgent.setShowBadge(false);
         nm.createNotificationChannel(urgent);
 
         Uri infoSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -71,6 +85,7 @@ public final class AlertNotifier {
         info.setVibrationPattern(new long[]{0, 240, 110, 240});
         info.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         info.setSound(infoSound, infoAttrs);
+        info.setShowBadge(false);
         nm.createNotificationChannel(info);
 
         NotificationChannel fg = new NotificationChannel(
@@ -80,7 +95,25 @@ public final class AlertNotifier {
         );
         fg.setDescription("Keeps live HomeSaver gas & heat monitoring active in the background.");
         fg.setShowBadge(false);
+        fg.setSound(null, null);
+        fg.enableVibration(false);
         nm.createNotificationChannel(fg);
+    }
+
+    public static void clearAllAlerts(Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        try {
+            nm.cancel(URGENT_ALERT_ID);
+            nm.cancel(INFO_ALERT_ID);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                for (android.service.notification.StatusBarNotification sbn : nm.getActiveNotifications()) {
+                    if (sbn != null && sbn.getId() != FG_NOTIFICATION_ID) {
+                        nm.cancel(sbn.getTag(), sbn.getId());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     public static Notification buildForegroundNotification(Context ctx) {
@@ -96,6 +129,9 @@ public final class AlertNotifier {
             .setColor(0xFFF08A5D)
             .setOngoing(true)
             .setSilent(true)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
+            .setNumber(0)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(pi)
             .build();
     }
@@ -109,18 +145,18 @@ public final class AlertNotifier {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
 
-        int notifId = nextAlertId++;
-        Intent openIntent = new Intent(ctx, MainActivity.class);
-        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pi = PendingIntent.getActivity(
-            ctx, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-
         String safeTitle = (title != null && !title.trim().isEmpty()) ? title : "HomeSaver Safety Alert";
         String safeBody = (body != null && !body.trim().isEmpty()) ? body : "Check your HomeSaver live dashboard immediately.";
         String upper = safeTitle.toUpperCase();
         boolean isStatusOnly = !isTest && (!urgent || upper.contains("OFFLINE") || upper.contains("ONLINE") || upper.contains("ALL CLEAR"));
         boolean isCritical = !isTest && !isStatusOnly;
+
+        int notifId = isCritical ? URGENT_ALERT_ID : INFO_ALERT_ID;
+        Intent openIntent = new Intent(ctx, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+            ctx, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
 
         String channelId = isCritical ? CHANNEL_URGENT : CHANNEL_INFO;
         int accentColor = isCritical ? 0xFFC81E2B : (isTest ? 0xFF168468 : 0xFFF08A5D);
@@ -145,7 +181,8 @@ public final class AlertNotifier {
             .setSubText(subText)
             .setColor(accentColor)
             .setColorized(isCritical)
-            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
+            .setNumber(0)
             .setPriority(isCritical ? NotificationCompat.PRIORITY_MAX : NotificationCompat.PRIORITY_HIGH)
             .setCategory(isCritical ? NotificationCompat.CATEGORY_ALARM : NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

@@ -562,6 +562,11 @@ function applyLocalCommand(cmd) {
   else if (cmd === "WINDOW:OPEN") { state.windowMode = "OPEN"; state.windowOpen = true; }
   else if (cmd === "WINDOW:CLOSE") { state.windowMode = "CLOSE"; state.windowOpen = false; }
   else if (cmd === "WINDOW:AUTO") { state.windowMode = "AUTO"; state.windowOpen = state.alarm || state.fanOn; }
+  else if (cmd.startsWith("SERVO:")) {
+    const ang = Math.max(0, Math.min(180, parseInt(cmd.split(":")[1], 10) || 0));
+    state.windowMode = "CUSTOM";
+    state.windowOpen = ang > 15;
+  }
   else if (cmd === "BUZZER:ON") { state.buzzerMuted = false; state.buzzerOn = true; playWebBeep(1100, 0.22); }
   else if (cmd === "BUZZER:OFF") { state.buzzerMuted = false; state.buzzerOn = false; }
   else if (cmd === "BUZZER:MUTE" || cmd === "MUTE") { state.buzzerMuted = true; state.buzzerOn = false; }
@@ -2764,7 +2769,7 @@ async function queryCopilot(text, fromVoice = false) {
     else if (act === "UI:WEB_BEEP_OFF") { state.webBeep = false; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: OFF"; }
     else if (act === "UI:WEB_BEEP_ON") { state.webBeep = true; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: ON"; }
     else if (act === "UI:NEW_CHAT") { createNewSession(true, false); }
-    else if (!serverDispatched) {
+    else if (!serverDispatched || state.bleConnected || state.usbConnected || state.simEnabled) {
       if (act === "RESET" || act === "EMERGENCY:OFF") triggerRealisticGasTest(false);
       await sendCommand(act);
     }
@@ -4549,11 +4554,47 @@ function updateSolarArcPosition() {
   }
 }
 
+const ALL_WEATHER_THEMES = [
+  "sunny", "sunrise", "sunset", "partly-cloudy", "cloudy", "overcast",
+  "foggy", "rainy", "stormy", "windy", "night", "night-cloudy", "night-rainy",
+];
+
+function getSkyIconSvg(theme) {
+  const base = 'class="wx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"';
+  if (theme === "night") {
+    return `<svg ${base}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+  }
+  if (theme === "night-cloudy") {
+    return `<svg ${base}><path d="M12 3a6 6 0 0 0 6 6 6 6 0 0 1-1.5 4"/><path d="M7 19h10a4 4 0 0 0 0-8h-1.2A5 5 0 0 0 6 12.5 3.5 3.5 0 0 0 7 19z"/></svg>`;
+  }
+  if (theme === "partly-cloudy") {
+    return `<svg ${base}><path d="M12 2v2m4.93 1.07-1.41 1.41M20 12h2M7.05 6.46 5.64 5.05"/><path d="M15.5 11a4 4 0 0 0-7-2.6"/><path d="M6 19h11a4 4 0 0 0 0-8h-1.2A5 5 0 0 0 6 12.5 3.5 3.5 0 0 0 6 19z"/></svg>`;
+  }
+  if (theme === "cloudy" || theme === "overcast") {
+    return `<svg ${base}><path d="M17.5 19H9a5 5 0 0 1-.5-9.98A6 6 0 0 1 20 11a4 4 0 0 1-2.5 8z"/></svg>`;
+  }
+  if (theme === "foggy") {
+    return `<svg ${base}><path d="M4 10h16M3 14h18M6 18h12"/><path d="M7 10a5 5 0 0 1 9.6-1.5"/></svg>`;
+  }
+  if (theme === "rainy" || theme === "night-rainy") {
+    return `<svg ${base}><path d="M17.5 15H9a4.5 4.5 0 0 1-.4-8.98A5.5 5.5 0 0 1 19 8a3.5 3.5 0 0 1-1.5 7z"/><path d="M8 19l-1 2m5-2-1 2m5-2-1 2"/></svg>`;
+  }
+  if (theme === "stormy") {
+    return `<svg ${base}><path d="M17.5 15H9a4.5 4.5 0 0 1-.4-8.98A5.5 5.5 0 0 1 19 8a3.5 3.5 0 0 1-1.5 7z"/><path d="M13 15l-2 4h3l-2 4"/></svg>`;
+  }
+  if (theme === "windy") {
+    return `<svg ${base}><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>`;
+  }
+  return `<svg ${base}><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+}
+
 function applyHeroWeather(wx, greet) {
   updateSolarArcPosition();
   const banner = $("heroBanner");
   const greetEl = $("heroGreeting");
   const tempChip = $("wxTempChip");
+  const condChip = $("wxCondChip");
+  const skyIcon = $("wxSkyIcon");
   const rainChip = $("wxRainChip");
   const windChip = $("wxWindChip");
   const card = $("cardWeather");
@@ -4568,21 +4609,41 @@ function applyHeroWeather(wx, greet) {
   }
 
   if (!wx || !wx.available) return;
-  const theme = ["sunny", "cloudy", "rainy", "windy", "night"].includes(wx.theme) ? wx.theme : "sunny";
+  let theme = ALL_WEATHER_THEMES.includes(wx.theme) ? wx.theme : "sunny";
+  // Real-time golden hour sunrise/sunset sky tint when sky is clear/sunny
+  if (theme === "sunny" && wx.isDay !== false) {
+    const nowH = new Date().getHours() + new Date().getMinutes() / 60;
+    if (nowH >= 5.2 && nowH <= 7.2) theme = "sunrise";
+    else if (nowH >= 17.0 && nowH <= 18.8) theme = "sunset";
+  }
+
   if (banner) {
-    banner.classList.remove("weather-sunny", "weather-cloudy", "weather-rainy", "weather-windy", "weather-night");
+    ALL_WEATHER_THEMES.forEach((t) => banner.classList.remove(`weather-${t}`));
     banner.classList.add(`weather-${theme}`);
     banner.dataset.weatherTheme = theme;
   }
   if (card) {
+    const cardTheme = ["rainy", "night-rainy", "stormy"].includes(theme)
+      ? "rainy"
+      : (["night", "night-cloudy"].includes(theme)
+        ? "night"
+        : (["cloudy", "overcast", "partly-cloudy", "foggy"].includes(theme)
+          ? "cloudy"
+          : (theme === "windy" ? "windy" : "sunny")));
     card.classList.remove("wx-theme-sunny", "wx-theme-cloudy", "wx-theme-rainy", "wx-theme-windy", "wx-theme-night");
-    card.classList.add(`wx-theme-${theme}`);
+    card.classList.add(`wx-theme-${cardTheme}`);
   }
 
   const todayForecast = Array.isArray(wx.weekly) && wx.weekly[0] ? wx.weekly[0] : null;
   const rainProb = todayForecast && todayForecast.precipProb !== undefined ? todayForecast.precipProb : 0;
 
+  if (skyIcon) skyIcon.innerHTML = getSkyIconSvg(theme);
   if (tempChip) tempChip.textContent = `${Math.round(wx.tempC)}°C`;
+  if (condChip) {
+    const cc = Number(wx.cloudCover || 0);
+    const condTxt = wx.conditionEn || "";
+    condChip.textContent = (theme === "overcast" && cc >= 80) ? `${condTxt} · ${Math.round(cc)}%` : condTxt;
+  }
   if (rainChip) rainChip.textContent = `Rain ${rainProb}%`;
   if (windChip) windChip.textContent = `${wx.windKmh} km/h`;
 

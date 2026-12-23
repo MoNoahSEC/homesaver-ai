@@ -28,6 +28,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         AlertNotifier.ensureChannels(this);
+        AlertNotifier.clearAllAlerts(this);
         requestAppPermissions();
         startAlertService();
 
@@ -52,6 +53,12 @@ public class MainActivity extends AppCompatActivity {
 
         String appUrl = "https" + "://" + HomeSaverAlertService.SERVER_HOST + "/?source=android_apk";
         webView.loadUrl(appUrl);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        AlertNotifier.clearAllAlerts(this);
     }
 
     private void requestAppPermissions() {

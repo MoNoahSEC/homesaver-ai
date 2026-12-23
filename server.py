@@ -41,6 +41,7 @@ import urllib.request
 import webbrowser
 
 import metrics
+import nlu_engine
 import webpush_native
 from esp_bridge import ESP32AutoBridge
 from history_store import HistoryStore
@@ -816,17 +817,39 @@ def _aqi_labels(aqi) -> tuple:
 
 
 def classify_weather_theme(weather_code: int, is_day: bool, wind_speed: float, wind_gusts: float = 0.0, cloud_cover: float = 0.0, temp_c: float = 22.0) -> str:
-    """Map live outdoor weather into one of 5 living hero banner themes: sunny, cloudy, rainy, windy, night."""
+    """Map live outdoor weather into rich living sky themes:
+    sunny, partly-cloudy, cloudy, overcast, foggy, rainy, stormy, windy, night, night-cloudy, night-rainy.
+    """
     code = int(weather_code or 0)
-    if code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99):
-        return "rainy"
-    if float(wind_speed or 0) >= 24.0 or float(wind_gusts or 0) >= 35.0:
+    cc = float(cloud_cover or 0.0)
+    ws = float(wind_speed or 0.0)
+    wg = float(wind_gusts or 0.0)
+
+    # 1. Thunderstorm / Lightning
+    if code in (95, 96, 99):
+        return "stormy"
+    # 2. Rain / Drizzle / Showers / Snow
+    if code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86):
+        return "rainy" if is_day else "night-rainy"
+    # 3. Fog / Mist / Haze
+    if code in (45, 48):
+        return "foggy" if is_day else "night-cloudy"
+    # 4. Strong Wind
+    if ws >= 24.0 or wg >= 35.0:
         return "windy"
-    if not is_day and code in (0, 1):
+    # 5. Nighttime sky states
+    if not is_day:
+        if code in (2, 3) or cc >= 45.0:
+            return "night-cloudy"
         return "night"
-    if code in (2, 3, 45, 48) or float(cloud_cover or 0) >= 65.0 or (float(temp_c or 22.0) <= 15.0 and float(cloud_cover or 0) >= 40.0):
+    # 6. Daytime Cloud Density Tiers (Overcast / Dense Clouds vs Cloudy vs Partly Cloudy vs Sunny)
+    if cc >= 90.0:
+        return "overcast"
+    if code == 3 or cc >= 60.0:
         return "cloudy"
-    return "sunny" if is_day else "night"
+    if code == 2 or cc >= 25.0:
+        return "partly-cloudy"
+    return "sunny"
 
 
 def _http_get_json(url: str, timeout: float = 6.0) -> dict:
@@ -1059,20 +1082,24 @@ def _morning_briefing_loop():
             logger.debug("Morning briefing check error: %s", exc)
 
 
-SYSTEM_PROMPT = """You are HomeSaver AI — an ultra-sharp, brief, intelligent smart-home and personal assistant with full ESP32 hardware control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live weather, and general knowledge.
+SYSTEM_PROMPT = """You are HomeSaver AI — a remarkably intelligent, flexible, laser-focused smart-home and personal assistant with full ESP32 hardware control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live indoor sensors, live outdoor weather, and broad general knowledge.
 Never mention Gemini, Ollama, Qwen, API keys, Railway, or being an AI model. Never use emojis, markdown stars, or bullet lists.
 
-ABSOLUTE RULES:
-- Answer ONLY what the user asked — nothing extra, zero filler, zero feature lists, zero robotic intros.
-- Keep EVERY reply to 1 crisp sentence (3 to 12 words max) unless the user explicitly asks for details or a report.
-- Be context-aware and natural in the user's language (natural Egyptian Arabic for Arabic, sharp English for English). Examples: 'أهلاً! محتاج إيه؟' · 'العفو، تحت أمرك.' · 'تم، لفيت السيرفو نص لفة (90°).' · 'القاهرة 22° وصافي.'
-- NEVER mention gas/sensor readings unless the user specifically asked about gas, sensors, or home safety.
-- FULL HARDWARE CONTROL: execute any requested command by appending [ACTION:...] at the end:
+PRECISION & INTELLIGENCE RULES:
+- Pinpoint the EXACT thing the user asked — understand Egyptian Arabic slang, typos, Franco-Arab, indirect phrasing, and follow-up context from conversation history seamlessly.
+- STRICT INDOOR vs OUTDOOR SEPARATION:
+  * Whenever the user asks about temperature or humidity INSIDE the house, room, apartment, kitchen, or here (e.g. 'درجة الحرارة في البيت جوه', 'حرارة البيت', 'الجو جوا', 'حرارة الغرفة', 'حرارة الشقة', 'room temp', 'temp inside'), ALWAYS answer ONLY from INDOOR HOME SENSORS (DHT11). If DHT11 is DISCONNECTED or ESP32 is offline, state clearly that the indoor DHT11 sensor is currently offline — NEVER substitute outdoor city weather as the indoor temperature.
+  * Use OUTDOOR CITY WEATHER (Open-Meteo) ONLY when the user asks about weather outside, forecast, city temperature, rain, wind, or what to wear ('الجو برا', 'الطقس', 'بكرة', 'ألبس إيه', 'weather outside').
+  * If the user asks to compare inside vs outside, give both clearly labeled.
+- NEVER dump unrelated gas or sensor numbers unless the user specifically asked about gas, sensors, diagnostics, or home safety.
+- ADAPTIVE LENGTH: Be crisp and direct (1-2 natural sentences) for quick questions or commands, and give clear, genuinely helpful explanations or advice (2-4 sentences) when the user asks why, how, compares options, or asks general knowledge questions.
+- Speak naturally in the user's language (warm, smart Egyptian Arabic for Arabic; crisp natural English for English).
+- FULL HARDWARE CONTROL: when the user asks to control hardware, confirm clearly and append the exact [ACTION:...] tag at the end:
   * Fan: [ACTION:FAN:ON] [ACTION:FAN:OFF] [ACTION:FAN:AUTO]
   * Servo/Window (0-180°): [ACTION:SERVO:90] (half turn), [ACTION:SERVO:45] (quarter), [ACTION:SERVO:180] (full), [ACTION:SERVO:0], [ACTION:WINDOW:OPEN], [ACTION:WINDOW:CLOSE], [ACTION:WINDOW:AUTO]
   * Buzzer & Tests: [ACTION:BUZZER:ON] [ACTION:BUZZER:OFF] [ACTION:BUZZER:MUTE] [ACTION:TEST_SERVO] [ACTION:TEST_FAN] [ACTION:TEST_BUZZER] [ACTION:HARDWARE_TEST] [ACTION:RELAY:FLIP]
   * System & Safety: [ACTION:CALIBRATE] [ACTION:RESET] [ACTION:EMERGENCY:ON] [ACTION:EMERGENCY:OFF] [ACTION:ACK_ALARM] [ACTION:THRESH:1500] [ACTION:SHOW_CHART]
-- NEVER emit [ACTION:...] on questions or negations (e.g. 'متشغلش المروحة')."""
+- NEVER emit [ACTION:...] on informational questions or negations (e.g. 'متشغلش المروحة', 'is the fan on?')."""
 
 
 def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
@@ -1170,8 +1197,8 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
                 oai_payload = {
                     "model": m_name,
                     "messages": oai_messages,
-                    "temperature": 0.25,
-                    "max_tokens": 220,
+                    "temperature": 0.3,
+                    "max_tokens": 420,
                 }
                 conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=req_timeout)
                 try:
@@ -1193,7 +1220,7 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
                         return True, text, ""
                 return False, "", f"HTTP {resp.status} (openai/{m_name})"
 
-            gen_cfg = {"temperature": 0.25, "maxOutputTokens": 240}
+            gen_cfg = {"temperature": 0.3, "maxOutputTokens": 420}
             if "2.5" in m_name:
                 gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             payload = {"contents": contents, "generationConfig": gen_cfg}
@@ -1313,17 +1340,7 @@ def _is_arabic(text: str) -> bool:
 
 
 def _norm_ar(text: str) -> str:
-    s = (text or "").lower().strip()
-    # Strip Arabic diacritics (tashkeel) and tatweel
-    s = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", s)
-    s = re.sub(r"[أإآ]", "ا", s)
-    s = s.replace("ة", "ه").replace("ى", "ي").replace("ئ", "ي").replace("ؤ", "و")
-    # Separate Arabic conjunction 'و' attached before 'ال' (e.g. والبزر -> و البزر, والمروحه -> و المروحه)
-    s = re.sub(r"(?<!\w)وال(?=\w{2,})", "و ال", s)
-    # Normalize common Franco-Arab / Arabizi tokens
-    for pat, repl in FRANCO_MAP:
-        s = re.sub(pat, repl, s)
-    return s
+    return nlu_engine.normalize_text(text)
 
 
 def _has_word(text: str, words) -> bool:
@@ -1441,17 +1458,17 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
 
     off_words = [
         "off", "stop", "clear", "cancel", "close", "shut", "disable", "deactivate", "mute", "silence", "quiet", "kill",
-        "افصل", "فصل", "تفصل", "اطفي", "طفي", "تطفي", "مطفي", "مطفيه",
-        "وقف", "توقف", "ايقاف", "اقفل", "قفل", "تقفل", "مقفول", "مقفوله",
-        "سكر", "تسكر", "اغلق", "تغلق", "الغ", "الغي", "تلغي", "الغاء",
-        "اسكت", "سكت", "تسكت", "اكتم", "كتم", "تكتم", "هادي", "بطل",
+        "افصل", "فصل", "تفصل", "افصلي", "افصللي", "اطفي", "طفي", "تطفي", "اطفيلي", "طفيلي", "طفولي", "مطفي", "مطفيه",
+        "وقف", "توقف", "وقفلي", "وقفيلي", "ايقاف", "اقفل", "قفل", "تقفل", "اقفلي", "اقفللي", "اقفلولي", "مقفول", "مقفوله",
+        "سكر", "تسكر", "سكرلي", "اغلق", "تغلق", "الغ", "الغي", "تلغي", "الغلي", "الغاء",
+        "اسكت", "سكت", "تسكت", "سكتلي", "اكتم", "كتم", "تكتم", "اكتملي", "هادي", "بطل",
         "اقفله", "اقفلها", "اطفيه", "اطفيها", "طفيه", "طفيها", "وقفه", "وقفها",
         "افصله", "افصلها", "سكته", "سكتها", "اكتمه", "اكتمها", "سكره",
     ]
     on_words = [
         "on", "start", "open", "run", "enable", "ring", "sound", "activate", "trigger", "turn on", "switch on",
-        "شغل", "تشغل", "شغال", "شغاله", "افتح", "تفتح", "مفتوح", "مفتوحه",
-        "دور", "تدور", "اضرب", "تضرب", "صفر", "تصفر", "فعل", "تفعل",
+        "شغل", "تشغل", "شغلي", "شغللي", "شغلولي", "شغال", "شغاله", "افتح", "تفتح", "افتحلي", "افتحولي", "افتحلنا", "مفتوح", "مفتوحه",
+        "دور", "تدور", "دورلي", "اضرب", "تضرب", "صفر", "تصفر", "فعل", "تفعل", "فعللي",
         "شغله", "شغلها", "افتحه", "افتحها", "دوره", "دورها", "فعله", "فعلها",
     ]
     auto_words = ["auto", "automatic", "اوتو", "تلقايي", "اوتوماتيك", "اتوماتيك"]
@@ -1552,78 +1569,68 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
     elif _has_word(msg, ["flip relay", "relay polarity", "invert relay", "اقلب الريلاي", "اعكس الريلاي", "عكس الريلاي", "قلب الريلاي"]):
         actions.append("RELAY:FLIP")
 
-    # --- Window / Servo Shutter (supports exact 0-180° angles & half/quarter turns!) ---
+    # --- Window / Servo Shutter (1,000+ vocab + typo-tolerant fuzzy + exact 0-180° angles!) ---
     matched_device = False
-    if _has_word(msg, ["window", "servo", "shutter", "موتور", "الموتور", "شباك", "الشباك", "نافذه", "النافذه", "هوايه", "الهوايه", "سيرفو", "السيرفو", "شاتر", "الشاتر"]):
+    if nlu_engine.has_concept(msg, "window", fuzzy=True):
         matched_device = True
-        ang_m = re.search(r"\b(\d{1,3})\s*(?:deg|degree|degrees|°|درجه|درجة)?\b", msg)
-        if _has_word(msg, ["نص لفه", "نص لفة", "نصف لفه", "نصف لفة", "نص فتحه", "نص فتحة", "half turn", "halfway", "half way", "half open"]):
+        ang_m = re.search(r"(?<!\d)(\d{1,3})\s*(?:deg|degree|degrees|°|درجه|درجة)?(?!\d)", msg)
+        if nlu_engine.has_concept(msg, "half", fuzzy=False):
             actions.append("SERVO:90")
-        elif _has_word(msg, ["ربع لفه", "ربع لفة", "ربع فتحه", "ربع فتحة", "quarter turn", "quarter"]):
+        elif nlu_engine.has_concept(msg, "quarter", fuzzy=False):
             actions.append("SERVO:45")
-        elif _has_word(msg, ["لفه كامله", "لفة كاملة", "full turn", "full open", "على الاخر", "للاخر"]):
+        elif nlu_engine.has_concept(msg, "full_open", fuzzy=False):
             actions.append("SERVO:180")
-        elif ang_m and 0 <= int(ang_m.group(1)) <= 180 and _has_word(msg, ["servo", "سيرفو", "زاويه", "زاوية", "درجه", "درجة", "لف", "حرك", "turn", "angle", "rotate"]):
+        elif ang_m and 0 <= int(ang_m.group(1)) <= 180:
             actions.append(f"SERVO:{int(ang_m.group(1))}")
-        elif _has_word(msg, test_words):
+        elif nlu_engine.has_concept(msg, "test", fuzzy=True):
             actions.append("TEST_SERVO")
-        elif _has_word(msg, ["close", "shut", "off", "اقفل", "قفل", "تقفل", "سكر", "تسكر", "اغلق", "تغلق", "مقفول", "مقفوله", "اقفله", "سكره"]):
+        elif nlu_engine.has_concept(msg, "off", fuzzy=True):
             actions.append("WINDOW:CLOSE")
-        elif _has_word(msg, auto_words):
+        elif nlu_engine.has_concept(msg, "auto", fuzzy=True):
             actions.append("WINDOW:AUTO")
-        elif _has_word(msg, on_words + ["لف", "حرك", "شغل", "rotate", "turn", "move"]):
+        elif nlu_engine.has_concept(msg, "on", fuzzy=True):
             actions.append("WINDOW:OPEN")
 
-    # --- Buzzer / Siren / Alarm System Test ---
-    buzzer_nouns = [
-        "buzzer", "siren", "beeper", "horn", "alarm sound", "alarm system",
-        "بازر", "البازر", "بزر", "البزر", "بازار", "البازار", "بزار", "البزار",
-        "جرس", "الجرس", "صفاره", "الصفاره", "سارينه", "السارينه", "سرينه", "السرينه",
-        "الصوت", "صوت الانذار", "صوت البزر", "صوت البازر",
-        "نظام الانذار", "نظام الانزار", "جهاز الانذار", "جهاز الانزار",
-    ]
-    mute_only_words = ["mute", "silence", "quiet", "اسكت", "سكت", "تسكت", "اكتم", "كتم", "تكتم", "سكته", "اكتمه"]
-    if _has_word(msg, buzzer_nouns):
+    # --- Buzzer / Siren / Alarm System (typo-tolerant fuzzy) ---
+    if nlu_engine.has_concept(msg, "buzzer", fuzzy=True):
         matched_device = True
-        if _has_word(msg, test_words):
+        if nlu_engine.has_concept(msg, "test", fuzzy=True):
             actions.append("TEST_BUZZER")
-        elif _has_word(msg, mute_only_words):
+        elif nlu_engine.has_concept(msg, "mute", fuzzy=True):
             actions.append("BUZZER:MUTE")
-        elif _has_word(msg, off_words):
+        elif nlu_engine.has_concept(msg, "off", fuzzy=True):
             actions.append("BUZZER:OFF")
-        elif _has_word(msg, on_words):
+        elif nlu_engine.has_concept(msg, "on", fuzzy=True):
             actions.append("BUZZER:ON")
-    elif _has_word(msg, mute_only_words):
+    elif nlu_engine.has_concept(msg, "mute", fuzzy=True):
         matched_device = True
         actions.append("BUZZER:MUTE")
 
-    # --- Exhaust Fan ---
-    if _has_word(msg, ["fan", "exhaust", "extractor", "مروحه", "المروحه", "شفاط", "الشفاط", "تهويه", "التهويه", "فان", "نظام المروحه"]):
+    # --- Exhaust Fan (typo-tolerant fuzzy) ---
+    if nlu_engine.has_concept(msg, "fan", fuzzy=True):
         matched_device = True
-        if _has_word(msg, test_words):
+        if nlu_engine.has_concept(msg, "test", fuzzy=True):
             actions.append("TEST_FAN")
-        elif _has_word(msg, off_words):
+        elif nlu_engine.has_concept(msg, "off", fuzzy=True):
             actions.append("FAN:OFF")
-        elif _has_word(msg, auto_words):
+        elif nlu_engine.has_concept(msg, "auto", fuzzy=True):
             actions.append("FAN:AUTO")
-        elif _has_word(msg, on_words):
+        elif nlu_engine.has_concept(msg, "on", fuzzy=True):
             actions.append("FAN:ON")
 
-    # --- Calibration ---
-    if _has_word(msg, ["calibrate", "calibration", "عاير", "تعاير", "معايره", "صفر السنسور", "صفر الحساس"]):
+    # --- Calibration (typo-tolerant fuzzy) ---
+    if nlu_engine.has_concept(msg, "calibrate", fuzzy=True):
         actions.append("CALIBRATE")
 
-    # --- Threshold (Direct Value OR Relative Increase/Decrease) ---
-    if _has_word(msg, ["threshold", "limit", "sensitivity", "حد الغاز", "حد الانذار", "حد الانزار", "مستوي الانذار", "الحد"]):
+    # --- Threshold (Direct Value, Spoken Arabic Number, OR Relative Increase/Decrease) ---
+    if nlu_engine.has_concept(msg, "threshold", fuzzy=True):
         curr_th = int((tel or {}).get("thresh") or metrics.DEFAULT_THRESH_ON)
-        inc_words = ["raise", "increase", "higher", "up", "add", "زود", "ارفع", "علي", "اكثر", "اكتر"]
-        dec_words = ["lower", "decrease", "reduce", "down", "less", "قلل", "نزل", "وطي", "اخفض"]
         match_num = re.search(r"\b(\d{2,4})\b", msg)
-        if _has_word(msg, inc_words):
+        if nlu_engine.has_concept(msg, "increase", fuzzy=True):
             delta = int(match_num.group(1)) if match_num else 150
             val = max(metrics.MIN_THRESH_ADC, min(metrics.MAX_THRESH_ADC, curr_th + delta))
             actions.append(f"THRESH:{val}")
-        elif _has_word(msg, dec_words):
+        elif nlu_engine.has_concept(msg, "decrease", fuzzy=True):
             delta = int(match_num.group(1)) if match_num else 150
             val = max(metrics.MIN_THRESH_ADC, min(metrics.MAX_THRESH_ADC, curr_th - delta))
             actions.append(f"THRESH:{val}")
@@ -1683,7 +1690,7 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
 def infer_actions_from_text(user_msg: str, tel: dict = None, history=None):
     msg = _norm_ar(user_msg)
     clauses = re.split(
-        r"(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|تقفل|سكر|تسكر|وقف|توقف|خلي|اعمل|هات|جيب|وريني|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))",
+        r"(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|شغلي|تشغل|افصل|افصلي|تفصل|اطفي|اطفيلي|طفي|طفيلي|تطفي|افتح|افتحلي|تفتح|اقفل|اقفلي|تقفل|سكر|سكرلي|تسكر|وقف|وقفلي|توقف|خلي|اعمل|اضبط|ظبط|لف|حرك|هات|جيب|وريني|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))",
         msg,
     )
     actions = []
@@ -1783,6 +1790,14 @@ def _format_action_list(act_list: list, ar: bool) -> str:
     return (" و" if ar else ", ").join(_lbl(a) for a in act_list)
 
 
+def _is_indoor_climate_query(msg: str) -> bool:
+    return nlu_engine.has_concept(msg, "indoor", fuzzy=True)
+
+
+def _is_outdoor_weather_query(msg: str) -> bool:
+    return nlu_engine.has_concept(msg, "outdoor", fuzzy=True)
+
+
 def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = None, offline_blocked: list = None) -> str:
     ar = _is_arabic(user_msg)
     msg = _norm_ar(user_msg)
@@ -1873,15 +1888,48 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Safety score {score}%, gas {gas} ADC ({gas_pct}% of threshold)."
         )
 
-    # 1. Pure, direct outdoor Weather, Temperature & Forecast answers (NEVER dump gas readings here!)
-    is_room_temp_q = _has_word(msg, ["room", "indoor", "inside", "dht", "dht11", "sensor", "غرفه", "الغرفه", "اوضه", "الاوضه", "جوه", "داخل", "حساس"])
+    # 1. Indoor vs Outdoor Temperature & Weather (STRICT separation — never confuse home DHT11 with outdoor weather!)
+    is_room_temp_q = _is_indoor_climate_query(msg)
+    is_outdoor_q = _is_outdoor_weather_query(msg)
+    is_temp_or_humid_q = nlu_engine.has_concept(msg, "temp_humid", fuzzy=True)
+    if is_room_temp_q and is_temp_or_humid_q:
+        if is_outdoor_q:
+            wx = fetch_live_weather()
+            in_ar = f"{temp_c:.1f}°C والرطوبة {humidity}%" if (connected and dht_ok) else "حساس البيت (DHT11) غير متصل حالياً"
+            in_en = f"{temp_c:.1f}°C ({humidity}% RH)" if (connected and dht_ok) else "indoor DHT11 sensor offline"
+            if wx.get("available"):
+                out_t = float(wx.get("tempC") or 22.0)
+                return (
+                    f"جوه البيت: {in_ar}. برا في {wx['city']}: {out_t:.1f}°C ({wx['conditionAr']})."
+                    if ar else
+                    f"Inside home: {in_en}. Outside in {wx['city']}: {out_t:.1f}°C ({wx['conditionEn']})."
+                )
+        if not connected:
+            return (
+                "الـ ESP32 غير متصل حالياً، فمش قادر أقرأ درجة الحرارة جوه البيت من حساس DHT11. وصّل الجهاز عشان أجيبلك القراءة الحية."
+                if ar else
+                "ESP32 is currently offline, so I can't read the indoor DHT11 temperature right now. Connect the device for live home readings."
+            )
+        if not dht_ok:
+            return (
+                "حساس حرارة البيت (DHT11) غير متصل أو مش بيقرأ حالياً، راجع توصيل بن P14."
+                if ar else
+                "The indoor temperature sensor (DHT11 on P14) is currently disconnected or not responding."
+            )
+        note = (" تحذير ارتفاع حرارة نشط!" if heat_alert else " في المعدل الطبيعي.") if ar else (" High-temperature warning active!" if heat_alert else " Within normal range.")
+        return (
+            f"درجة الحرارة جوه البيت دلوقتي {temp_c:.1f}°C والرطوبة {humidity}%.{note}"
+            if ar else
+            f"Indoor home temperature is {temp_c:.1f}°C with {humidity}% humidity.{note}"
+        )
+
     if _has_word(msg, [
         "weather", "forecast", "temperature", "degrees", "celsius", "fahrenheit", "wind", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
         "outside", "outdoor", "morning", "briefing", "rain", "sunny", "cloudy", "weekly", "tomorrow",
         "what should i wear", "wear", "umbrella", "jacket", "go out", "going out",
-        "الطقس", "طقس", "الجو", "جو", "الدنيا", "درجه الحراره", "درجة الحرارة", "الحراره كام", "الجو كام", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
-        "برا", "بره", "مطر", "شتا", "بتمطر", "حر", "برد", "سقعه", "سقعة", "مشمس", "غائم", "عاصف",
-        "الاسبوع", "بكره", "بكرة", "توقعات", "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
+        "الطقس", "طقس", "الجو", "جو", "الدنيا", "درجه الحراره", "الحراره كام", "الجو كام", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
+        "برا", "بره", "مطر", "شتا", "بتمطر", "حر", "برد", "سقعه", "مشمس", "غائم", "عاصف",
+        "الاسبوع", "بكره", "توقعات", "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
     ]) and not is_room_temp_q:
         wx = fetch_live_weather()
         if wx.get("available"):
@@ -2008,24 +2056,16 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
 
     if _has_word(msg, ["temp", "temperature", "heat", "hot", "warm", "humid", "humidity", "climate", "dht", "حراره", "الحراره", "درجه الحراره", "رطوبه", "الرطوبه"]):
         if not connected or not dht_ok:
-            wx = fetch_live_weather()
-            if wx.get("available"):
-                t_now = float(wx.get("tempC") or 22.0)
-                return (
-                    f"حرارة الجو في {wx['city']} دلوقتي {t_now:.1f}°C ({wx['conditionAr']})؛ حساس الغرفة غير متصل."
-                    if ar else
-                    f"It's {t_now:.1f}°C ({wx['conditionEn']}) in {wx['city']} right now; room sensor is offline."
-                )
             return (
-                "حساس الحرارة DHT11 غير متصل حالياً."
+                "حساس حرارة البيت (DHT11) غير متصل حالياً."
                 if ar else
-                "Room DHT11 sensor is offline right now."
+                "Indoor DHT11 temperature sensor is offline right now."
             )
         note = (" تحذير ارتفاع حرارة نشط!" if heat_alert else " في المعدل الطبيعي.") if ar else (" High-temperature warning active!" if heat_alert else " Within normal range.")
         return (
-            f"درجة حرارة الغرفة {temp_c}°C والرطوبة {humidity}%.{note}"
+            f"درجة الحرارة جوه البيت {temp_c:.1f}°C والرطوبة {humidity}%.{note}"
             if ar else
-            f"Room temperature is {temp_c} C with {humidity}% humidity.{note}"
+            f"Indoor home temperature is {temp_c:.1f}°C with {humidity}% humidity.{note}"
         )
 
     if _has_word(msg, ["light", "bright", "dark", "dim", "ldr", "اضاءه", "الاضاءه", "نور", "النور", "ضلمه"]):
@@ -2799,10 +2839,10 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"error": "Empty message"}, status=400)
                 return
 
-            # Prefer authoritative server telemetry if live; coerce safely to stop prompt injection (C-05)
+            # Prefer authoritative server telemetry if live (20s window for Wi-Fi polling); coerce safely (C-05)
             client_tel = body.get("telemetry") if isinstance(body.get("telemetry"), dict) else {}
             with SYNC_LOCK:
-                live_tel = SHARED_STATE["telemetry"] if (time.time() - SHARED_STATE["updatedAt"]) < 6.0 else None
+                live_tel = SHARED_STATE["telemetry"] if (time.time() - SHARED_STATE["updatedAt"]) < 20.0 else None
             tel = metrics.coerce_telemetry(live_tel or client_tel)
 
             raw_history = body.get("history")
@@ -2846,16 +2886,20 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             def _dispatch_bridge(act_list) -> bool:
                 if not esp_connected:
                     return False
+                src_lbl = str((live_tel or tel).get("source") or "").lower()
+                is_wifi_esp = (live_tel is not None) and ("wi-fi" in src_lbl or "wifi" in src_lbl or "cloud" in src_lbl)
                 dispatched_any = False
                 for act in act_list:
                     if not _is_hardware_action(act):
                         continue
                     if ESP_BRIDGE and ESP_BRIDGE.send_command(act):
                         dispatched_any = True
-                    else:
-                        # Queue for Wi-Fi ESP32 polling (/api/esp/telemetry) or remote sync
+                    elif is_wifi_esp:
+                        # Queue for Wi-Fi ESP32 polling (/api/esp/telemetry) and notify WS peers
                         with SYNC_LOCK:
                             PENDING_COMMANDS.append(act)
+                            del PENDING_COMMANDS[:-20]
+                        ws_broadcast({"type": "command", "cmd": act})
                         dispatched_any = True
                 return dispatched_any
 
@@ -2956,17 +3000,17 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             def _detect_ui_focus(text_q: str, acts: list) -> str:
                 q = _norm_ar(text_q)
                 a_joined = " ".join(acts or [])
-                if "FAN:" in a_joined or _has_word(q, ["fan", "exhaust", "ventilate", "مروحه", "شفاط", "تهويه"]):
+                if "FAN:" in a_joined or nlu_engine.has_concept(q, "fan", fuzzy=True):
                     return "fan"
-                if "WINDOW:" in a_joined or "SERVO:" in a_joined or _has_word(q, ["window", "servo", "شباك", "سيرفو", "موتور"]):
+                if "WINDOW:" in a_joined or "SERVO:" in a_joined or nlu_engine.has_concept(q, "window", fuzzy=True):
                     return "window"
-                if "BUZZER:" in a_joined or _has_word(q, ["buzzer", "siren", "alarm", "بزر", "صفاره", "انذار"]):
+                if "BUZZER:" in a_joined or nlu_engine.has_concept(q, "buzzer", fuzzy=True):
                     return "buzzer"
-                if _has_word(q, ["weather", "forecast", "temperature", "temp", "hot", "cold", "rain", "wind", "الطقس", "طقس", "الجو", "درجه الحراره", "درجة الحرارة", "حراره", "الحراره", "رطوبه"]):
-                    return "climate" if _has_word(q, ["room", "indoor", "dht", "غرفه", "الغرفه", "اوضه", "جوه"]) else "weather"
-                if _has_word(q, ["gas", "leak", "ppm", "adc", "lel", "غاز", "تسريب"]):
+                if nlu_engine.has_concept(q, "temp_humid", fuzzy=True) or nlu_engine.has_concept(q, "outdoor", fuzzy=True):
+                    return "climate" if _is_indoor_climate_query(q) else "weather"
+                if nlu_engine.has_concept(q, "gas_safety", fuzzy=True):
                     return "gas"
-                if _has_word(q, ["light", "ldr", "bright", "dark", "اضاءه", "نور"]):
+                if nlu_engine.has_concept(q, "light", fuzzy=True):
                     return "light"
                 if _has_word(q, ["safety", "score", "status", "home", "امان", "حاله", "البيت"]):
                     return "safety"
@@ -3025,17 +3069,19 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             else:
                 wx_line = "- Outdoor Weather: temporarily unavailable\n"
             gas_pct = round(min(100.0, (tel["gas"] / max(1, tel["thresh"])) * 100.0), 1)
-            temp_str = f"{tel['tempC']:.1f} C / {int(tel['humidity'])}% RH" if tel["dhtOk"] else "DISCONNECTED"
+            temp_str = f"{tel['tempC']:.1f} C / {int(tel['humidity'])}% RH" if (tel.get("connected") and tel["dhtOk"]) else "OFFLINE_OR_DISCONNECTED"
             exec_note = f"\n- EXECUTED_NOW_BY_SYSTEM: {', '.join(approved_actions)} (confirm these cleanly to the user!)" if approved_actions else ""
             if offline_blocked:
                 exec_note += f"\n- REFUSED_ESP32_OFFLINE: {', '.join(offline_blocked)} (ESP32 is NOT connected — tell the user clearly these hardware actions could not be executed because ESP32 is disconnected!)"
             telemetry_summary = (
-                f"LIVE ESP32 TELEMETRY (sanitized):\n"
-                f"- Connected: {bool(tel.get('connected', False))}\n"
-                f"- Gas (MQ P34): {tel['gas']} ADC ({gas_pct}% of threshold, Relative Index {tel['gasIndex']}, ~{tel['ppm']} ppm est., {tel['lel']:.1f}% LEL) | Health: {tel['gasHealth']}\n"
-                f"- Climate (DHT11 P14): {temp_str} | High-Temp Warning (>=45C): {tel['heatAlert']} | Health: {tel['dhtHealth']}\n"
-                f"- Light (LDR P35): {tel['lightPct']}% ({tel['lightState']}) | Health: {tel['ldrHealth']}\n"
+                f"=== INDOOR HOME SENSORS (LIVE ESP32) ===\n"
+                f"- ESP32 Connected: {bool(tel.get('connected', False))}\n"
+                f"- INDOOR_DHT11_TEMP_HUMIDITY: {temp_str} | High-Temp Warning (>=45C): {tel['heatAlert']} | Health: {tel['dhtHealth']}\n"
+                f"- INDOOR_GAS_MQ (P34): {tel['gas']} ADC ({gas_pct}% of threshold, Relative Index {tel['gasIndex']}, ~{tel['ppm']} ppm est., {tel['lel']:.1f}% LEL) | Health: {tel['gasHealth']}\n"
+                f"- INDOOR_LIGHT_LDR (P35): {tel['lightPct']}% ({tel['lightState']}) | Health: {tel['ldrHealth']}\n"
+                f"=== OUTDOOR CITY WEATHER (OPEN-METEO — NOT INDOOR) ===\n"
                 f"{wx_line}"
+                f"=== ACTUATORS & SAFETY ===\n"
                 f"- Baseline: {tel['base']} ADC | Peak: {tel['peak']} ADC | Threshold ON/OFF: {tel['thresh']}/{tel['thOff']} ADC\n"
                 f"- Rate of Rise: {tel['slope']} ADC/s | Warming Up: {tel['warmingUp']} | PreAlarm: {tel.get('preAlarm', False)} | Fault: {tel['fault']}\n"
                 f"- Alarm: {tel['alarm']} | Emergency: {tel['emergency']}\n"
@@ -3043,21 +3089,22 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 f"- Servo Window: {'OPEN' if tel.get('windowOpen') else 'CLOSED'} ({tel.get('windowMode', 'AUTO')})\n"
                 f"- Buzzer: {'ON' if tel.get('buzzerOn') else 'OFF'}\n"
                 f"- Safety Score: {tel['safetyScore']}%\n"
+                f"=== HISTORY STATS ===\n"
                 f"- Today's Stats: {stats['count']} samples, Avg {stats['avg']} ADC, Peak {stats['peak']} ADC at {stats['peakTime']}, Alarms: {stats['alarms']}\n"
                 f"- Weekly Stats (7d): {wstats['count']} samples, Avg {wstats['avg']} ADC, Peak {wstats['peak']} ADC, Avg Score {wstats['avgScore']}%, Alarms: {wstats['alarms']}"
                 f"{exec_note}"
             )
 
             brevity_rule = (
-                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, natural, friendly sentence (max 14 words) in the user's language — crisp enough to fit inside a small top bar."
+                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, natural, friendly sentence (max 16 words) in the user's language — crisp enough to fit inside a small top bar."
                 if voice_mode else
-                "\n\nBREVITY_RULE: Keep replies sharp and concise (1-2 short sentences max unless a detailed report is asked)."
+                "\n\nRESPONSE_STYLE: Be sharp, flexible, and directly on-target (1-2 sentences for quick queries; 2-4 clear sentences when explanation, comparison, or advice is asked)."
             )
             messages = [{"role": "system", "content": SYSTEM_PROMPT + brevity_rule + "\n\n" + telemetry_summary}]
-            for h in history[-6:]:
+            for h in history[-10:]:
                 if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str) and h["content"].strip():
-                    messages.append({"role": h["role"], "content": h["content"][:500]})
-            messages.append({"role": "user", "content": user_message[:600]})
+                    messages.append({"role": h["role"], "content": h["content"][:600]})
+            messages.append({"role": "user", "content": user_message[:800]})
 
             if use_cloud:
                 ok_chat, resp_data = cloud_llm_chat(messages, timeout=12.0)
@@ -3069,7 +3116,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                         "model": model,
                         "messages": messages,
                         "stream": False,
-                        "options": {"temperature": 0.25, "num_predict": 95 if voice_mode else 180},
+                        "options": {"temperature": 0.3, "num_predict": 110 if voice_mode else 320},
                     },
                     timeout=14.0,
                 )

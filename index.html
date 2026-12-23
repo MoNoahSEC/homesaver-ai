@@ -95,30 +95,46 @@
               <path d="M-20 190 C140 130, 260 220, 440 120 C590 36, 730 140, 920 60" stroke="#ffffff" stroke-width="1.5" />
             </svg>
 
-            <!-- Refined Atmospheric Weather Layer (Solar/Lunar Arc by Time of Day + Soft Frosted Blur) -->
+            <!-- Living Real-Time Sky Engine (12 Atmospheric Sky States: Sunny, Sunrise, Sunset, Partly Cloudy, Cloudy, Dense Overcast, Fog, Rain, Thunderstorm, Windy, Clear/Cloudy/Rainy Night) -->
             <div class="hero-weather-fx" aria-hidden="true">
-              <!-- Sunny: Soft blurred glowing sun moving across the sky arc by local hour -->
+              <!-- Sunny / Sunrise / Sunset / Partly Cloudy: Soft blurred glowing sun along real solar arc -->
               <div class="wx-sun-wrap" id="wxSunWrap">
                 <div class="wx-sun-halo"></div>
                 <div class="wx-sun-rays"></div>
                 <div class="wx-sun-core"></div>
               </div>
-              <!-- Soft layered clouds (cloudy / rainy / windy) -->
+              <!-- Multi-Layer Clouds (Partly Cloudy / Cloudy / Dense Overcast / Rain / Storm / Windy / Night Cloudy) -->
               <div class="wx-clouds-wrap">
                 <svg class="wx-cloud wx-cloud-1" viewBox="0 0 220 90" fill="none"><path d="M46 76h128c20 0 34-13 34-30 0-16-12-28-28-29C174 7 159 2 143 2c-20 0-37 11-44 27-5-3-11-5-18-5-18 0-33 13-35 30-14 2-24 10-24 20 0 2 10 2 24 2z" fill="currentColor"/></svg>
                 <svg class="wx-cloud wx-cloud-2" viewBox="0 0 220 90" fill="none"><path d="M46 76h128c20 0 34-13 34-30 0-16-12-28-28-29C174 7 159 2 143 2c-20 0-37 11-44 27-5-3-11-5-18-5-18 0-33 13-35 30-14 2-24 10-24 20 0 2 10 2 24 2z" fill="currentColor"/></svg>
                 <svg class="wx-cloud wx-cloud-3" viewBox="0 0 220 90" fill="none"><path d="M46 76h128c20 0 34-13 34-30 0-16-12-28-28-29C174 7 159 2 143 2c-20 0-37 11-44 27-5-3-11-5-18-5-18 0-33 13-35 30-14 2-24 10-24 20 0 2 10 2 24 2z" fill="currentColor"/></svg>
+                <svg class="wx-cloud wx-cloud-4 wx-cloud-heavy" viewBox="0 0 220 90" fill="none"><path d="M46 76h128c20 0 34-13 34-30 0-16-12-28-28-29C174 7 159 2 143 2c-20 0-37 11-44 27-5-3-11-5-18-5-18 0-33 13-35 30-14 2-24 10-24 20 0 2 10 2 24 2z" fill="currentColor"/></svg>
+                <svg class="wx-cloud wx-cloud-5 wx-cloud-heavy" viewBox="0 0 220 90" fill="none"><path d="M46 76h128c20 0 34-13 34-30 0-16-12-28-28-29C174 7 159 2 143 2c-20 0-37 11-44 27-5-3-11-5-18-5-18 0-33 13-35 30-14 2-24 10-24 20 0 2 10 2 24 2z" fill="currentColor"/></svg>
               </div>
-              <!-- Gentle rain streaks (rainy) -->
+              <!-- Drifting Fog / Mist Horizon Bands (Foggy / Haze) -->
+              <div class="wx-fog-wrap">
+                <div class="wx-fog-band wx-fog-1"></div>
+                <div class="wx-fog-band wx-fog-2"></div>
+                <div class="wx-fog-band wx-fog-3"></div>
+              </div>
+              <!-- Rain Streaks (Rainy / Night Rainy / Stormy) -->
               <div class="wx-rain-wrap">
-                <span class="wx-drop" style="left:16%;animation-delay:0s"></span>
-                <span class="wx-drop" style="left:30%;animation-delay:0.35s"></span>
+                <span class="wx-drop" style="left:10%;animation-delay:0.1s"></span>
+                <span class="wx-drop" style="left:18%;animation-delay:0.45s"></span>
+                <span class="wx-drop" style="left:26%;animation-delay:0s"></span>
+                <span class="wx-drop" style="left:35%;animation-delay:0.35s"></span>
                 <span class="wx-drop" style="left:44%;animation-delay:0.15s"></span>
-                <span class="wx-drop" style="left:58%;animation-delay:0.55s"></span>
-                <span class="wx-drop" style="left:72%;animation-delay:0.25s"></span>
-                <span class="wx-drop" style="left:85%;animation-delay:0.65s"></span>
+                <span class="wx-drop" style="left:53%;animation-delay:0.65s"></span>
+                <span class="wx-drop" style="left:62%;animation-delay:0.25s"></span>
+                <span class="wx-drop" style="left:71%;animation-delay:0.55s"></span>
+                <span class="wx-drop" style="left:80%;animation-delay:0.05s"></span>
+                <span class="wx-drop" style="left:89%;animation-delay:0.4s"></span>
               </div>
-              <!-- Smooth flowing wind ribbons & fine air-spray mist (windy) -->
+              <!-- Soft Storm Lightning Flash (Stormy) -->
+              <div class="wx-lightning-wrap">
+                <div class="wx-lightning-flash"></div>
+              </div>
+              <!-- Smooth Flowing Wind Ribbons & Air-Spray Mist (Windy) -->
               <div class="wx-wind-wrap">
                 <svg class="wx-wind-ribbon wx-ribbon-1" viewBox="0 0 260 40" fill="none"><path d="M4 26 C64 26, 92 10, 152 14 C194 17, 218 8, 254 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <svg class="wx-wind-ribbon wx-ribbon-2" viewBox="0 0 260 40" fill="none"><path d="M8 18 C78 18, 114 30, 178 24 C212 20, 232 28, 256 22" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -128,13 +144,15 @@
                 <span class="wx-spray" style="top:36%;animation-delay:1.65s"></span>
                 <span class="wx-spray" style="top:54%;animation-delay:2.1s"></span>
               </div>
-              <!-- Clear night crescent moon & subtle stars (night) -->
+              <!-- Night Crescent Moon & Twinkling Stars (Night / Night Cloudy / Night Rainy) -->
               <div class="wx-night-wrap">
                 <div class="wx-moon" id="wxMoonEl"></div>
-                <span class="wx-star" style="top:22%;right:29%;animation-delay:0s"></span>
-                <span class="wx-star" style="top:38%;right:43%;animation-delay:0.9s"></span>
-                <span class="wx-star" style="top:18%;right:52%;animation-delay:1.6s"></span>
-                <span class="wx-star" style="top:52%;right:35%;animation-delay:2.2s"></span>
+                <span class="wx-star" style="top:18%;right:24%;animation-delay:0s"></span>
+                <span class="wx-star" style="top:34%;right:38%;animation-delay:0.7s"></span>
+                <span class="wx-star" style="top:16%;right:50%;animation-delay:1.4s"></span>
+                <span class="wx-star" style="top:48%;right:31%;animation-delay:2.0s"></span>
+                <span class="wx-star" style="top:26%;right:62%;animation-delay:0.4s"></span>
+                <span class="wx-star" style="top:44%;right:55%;animation-delay:1.8s"></span>
               </div>
             </div>
 
@@ -142,8 +160,11 @@
               <h1 class="hero-title" id="heroGreeting">Good morning, how are you?</h1>
               <div class="hero-weather-strip" id="heroWeatherStrip" role="button" tabindex="0" title="View 7-day weather forecast" aria-label="Live weather and weekly forecast">
                 <span class="wx-item wx-item-main">
-                  <svg class="wx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                  <span class="wx-ico-slot" id="wxSkyIcon" aria-hidden="true">
+                    <svg class="wx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                  </span>
                   <span id="wxTempChip">--°C</span>
+                  <span class="wx-cond-tag" id="wxCondChip"></span>
                 </span>
                 <span class="wx-item">
                   <svg class="wx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>

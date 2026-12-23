@@ -659,6 +659,101 @@ class HomeSaverHardeningTests(unittest.TestCase):
             self.assertTrue(server.SHARED_STATE["telemetry"]["connected"])
             self.assertEqual(server.SHARED_STATE["telemetry"]["gas"], 380)
 
+    # --- Indoor vs Outdoor Temperature Pinpointing ---
+    def test_23_indoor_vs_outdoor_temperature_pinpointing(self):
+        with server.SYNC_LOCK:
+            server.SHARED_STATE["updatedAt"] = 0.0
+            server.SHARED_STATE["telemetry"] = {}
+
+        with mock.patch.object(server, "pick_primary_qwen_3b", return_value=(False, "qwen2.5:3b")), \
+             mock.patch.object(server, "has_cloud_llm", return_value=False):
+            # 1) Connected DHT11: asking about indoor home temp must return 26.5°C, NOT outdoor weather
+            st1, raw1 = self._req("POST", "/api/copilot", {
+                "message": "درجة الحرارة في البيت جوه كام؟",
+                "telemetry": {"connected": True, "dhtOk": True, "tempC": 26.5, "humidity": 52},
+            }, auth=True)
+            self.assertEqual(st1, 200)
+            d1 = json.loads(raw1)
+            self.assertIn("26.5", d1["reply"])
+            self.assertIn("52", d1["reply"])
+            self.assertEqual(d1.get("uiFocus"), "climate")
+
+            # 2) Alternate Arabic phrasing ("حرارة البيت كام" / "جوا") with offline DHT11 must NOT fake outdoor weather
+            st2, raw2 = self._req("POST", "/api/copilot", {
+                "message": "حرارة البيت جوا كام دلوقتي؟",
+                "telemetry": {"connected": True, "dhtOk": False, "tempC": 0, "humidity": 0},
+            }, auth=True)
+            self.assertEqual(st2, 200)
+            d2 = json.loads(raw2)
+            self.assertIn("DHT11", d2["reply"])
+            self.assertEqual(d2.get("uiFocus"), "climate")
+
+    # --- Colloquial Egyptian Arabic Commands, Arabic Numerals & BLE Dispatch ---
+    def test_24_colloquial_arabic_commands_and_ble_dispatch(self):
+        self.assertEqual(server.infer_actions_from_text("شغلي المروحة"), ["FAN:ON"])
+        self.assertEqual(server.infer_actions_from_text("افتحلي الشباك"), ["WINDOW:OPEN"])
+        self.assertEqual(server.infer_actions_from_text("اقفلي البزر"), ["BUZZER:OFF"])
+        self.assertEqual(server.infer_actions_from_text("لف الموتور ٩٠"), ["SERVO:90"])
+        self.assertEqual(server.infer_actions_from_text("افتح الشباك 60"), ["SERVO:60"])
+        self.assertEqual(server.infer_actions_from_text("خلي حد الغاز ١٣٠٠"), ["THRESH:1300"])
+
+        # BLE/client-connected telemetry must NOT mark serverDispatched=True so frontend executes locally
+        with server.SYNC_LOCK:
+            server.SHARED_STATE["updatedAt"] = 0.0
+            server.SHARED_STATE["telemetry"] = {}
+        st, raw = self._req("POST", "/api/copilot", {
+            "message": "شغلي المروحة",
+            "telemetry": {"connected": True, "source": "Web Bluetooth", "gas": 300, "thresh": 1500},
+        }, auth=True)
+        self.assertEqual(st, 200)
+        d = json.loads(raw)
+        self.assertEqual(d["actions"], ["FAN:ON"])
+        self.assertFalse(d["serverDispatched"])
+
+    # --- Massive 1,000+ Vocabulary, Spoken Numbers & Typo-Tolerant Fuzzy NLU ---
+    def test_25_massive_vocab_and_typo_tolerance(self):
+        import nlu_engine
+        self.assertGreaterEqual(nlu_engine.vocab_count(), 1000)
+
+        # Arabic & English spelling mistakes + stretched letters + spoken Arabic numbers
+        self.assertEqual(server.infer_actions_from_text("شجل المرواحة"), ["FAN:ON"])
+        self.assertEqual(server.infer_actions_from_text("شغغغغل المروووحة"), ["FAN:ON"])
+        self.assertEqual(server.infer_actions_from_text("افطح الشوباك"), ["WINDOW:OPEN"])
+        self.assertEqual(server.infer_actions_from_text("اطفي البظر"), ["BUZZER:OFF"])
+        self.assertEqual(server.infer_actions_from_text("لف السيرفو تسعين"), ["SERVO:90"])
+        self.assertEqual(server.infer_actions_from_text("خلي حد الغاز ألف وميتين"), ["THRESH:1200"])
+        self.assertEqual(server.infer_actions_from_text("opne the windw"), ["WINDOW:OPEN"])
+        self.assertEqual(server.infer_actions_from_text("stpo the buzer"), ["BUZZER:OFF"])
+
+        # Typo-riddled indoor temperature question still pinpoints indoor DHT11
+        with server.SYNC_LOCK:
+            server.SHARED_STATE["updatedAt"] = 0.0
+            server.SHARED_STATE["telemetry"] = {}
+        with mock.patch.object(server, "pick_primary_qwen_3b", return_value=(False, "qwen2.5:3b")), \
+             mock.patch.object(server, "has_cloud_llm", return_value=False):
+            st, raw = self._req("POST", "/api/copilot", {
+                "message": "درجة الحررة في الببت جوا كام؟",
+                "telemetry": {"connected": True, "dhtOk": True, "tempC": 25.2, "humidity": 49},
+            }, auth=True)
+            self.assertEqual(st, 200)
+            d = json.loads(raw)
+            self.assertIn("25.2", d["reply"])
+            self.assertEqual(d.get("uiFocus"), "climate")
+
+    # --- Living Sky Banner Themes (All Real-World Sky Conditions) ---
+    def test_26_living_sky_weather_themes(self):
+        self.assertEqual(server.classify_weather_theme(0, True, 10.0, 14.0, 5.0), "sunny")
+        self.assertEqual(server.classify_weather_theme(2, True, 12.0, 16.0, 45.0), "partly-cloudy")
+        self.assertEqual(server.classify_weather_theme(3, True, 12.0, 18.0, 75.0), "cloudy")
+        self.assertEqual(server.classify_weather_theme(3, True, 12.0, 18.0, 95.0), "overcast")
+        self.assertEqual(server.classify_weather_theme(45, True, 5.0, 8.0, 80.0), "foggy")
+        self.assertEqual(server.classify_weather_theme(63, True, 18.0, 24.0, 95.0), "rainy")
+        self.assertEqual(server.classify_weather_theme(95, True, 30.0, 45.0, 100.0), "stormy")
+        self.assertEqual(server.classify_weather_theme(0, True, 34.0, 46.0, 10.0), "windy")
+        self.assertEqual(server.classify_weather_theme(0, False, 8.0, 12.0, 5.0), "night")
+        self.assertEqual(server.classify_weather_theme(3, False, 10.0, 14.0, 85.0), "night-cloudy")
+        self.assertEqual(server.classify_weather_theme(61, False, 15.0, 22.0, 90.0), "night-rainy")
+
 
 if __name__ == "__main__":
     unittest.main()
