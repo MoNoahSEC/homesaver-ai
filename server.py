@@ -1,0 +1,2661 @@
+"""HomeSaver AI — Hardened HTTP, WebSocket, Copilot, Alert & History Server.
+
+Security & Safety Hardening:
+- C-01: Strict PUBLIC_PATHS static allowlist; all secrets & state stored in data/.
+- C-02: Token authentication (X-HomeSaver-Token), Pairing PIN + localhost bootstrap,
+        one-time WebSocket tickets, strict Origin validation on /ws.
+- C-03: 30s ESP32 offline heartbeat watchdog + Equipment Fault push alerts.
+- C-05: Strict command allowlist + alarm interlock (vet_command), fixed bilingual
+        word-boundary intent parser with question/negation detection, LLM proposal
+        confirmation, prompt-injection sanitization, no double execution.
+- H-03: Cryptographically random 128-bit ntfy topic (no hardcoded personal default).
+- H-04: Safe Content-Length (400/413, 64KB max), JSON dict check, 120s pause cap.
+- H-05/H-07/M-08: Demo Sim isolation, honest High-Temperature Warning wording,
+        escalation (0s/2m/5m), acknowledgement (/api/alerts/ack), debounced All-Clear.
+- M-07: RFC 6455 masked client frames, continuation frames, daemon threads.
+- M-10/M-12/L-04/L-06: --no-browser flag, ETag static caching + CSP, rotating logs,
+        SQLite history store (/api/history).
+"""
+import argparse
+import asyncio
+import base64
+from collections import defaultdict, OrderedDict
+import datetime
+import hashlib
+import hmac
+import http.client
+import http.server
+import json
+import logging
+from logging.handlers import RotatingFileHandler
+import os
+import re
+import secrets
+import socket
+import socketserver
+import struct
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+
+import metrics
+import webpush_native
+from esp_bridge import ESP32AutoBridge
+from history_store import HistoryStore
+
+try:
+    import edge_tts
+except Exception:
+    edge_tts = None
+
+TTS_CACHE = OrderedDict()
+TTS_CACHE_LOCK = threading.Lock()
+
+
+def synthesize_neural_tts(text: str, lang_hint: str = "") -> bytes:
+    """Synthesize ultra-human neural speech (MP3) via Microsoft Edge Neural TTS."""
+    if edge_tts is None:
+        return b""
+    cleaned = re.sub(r"[*_`#~]+", "", str(text or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)[:550]
+    if not cleaned:
+        return b""
+    is_ar = _is_arabic(cleaned) or str(lang_hint or "").lower().startswith("ar")
+    voice = "ar-EG-SalmaNeural" if is_ar else "en-US-AvaMultilingualNeural"
+    rate = "+4%" if is_ar else "+2%"
+    cache_key = (voice, cleaned)
+    with TTS_CACHE_LOCK:
+        cached = TTS_CACHE.get(cache_key)
+        if cached:
+            TTS_CACHE.move_to_end(cache_key)
+            return cached
+
+    async def _gen() -> bytes:
+        comm = edge_tts.Communicate(cleaned, voice=voice, rate=rate)
+        chunks = []
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        return b"".join(chunks)
+
+    loop = asyncio.new_event_loop()
+    try:
+        audio_bytes = loop.run_until_complete(asyncio.wait_for(_gen(), timeout=9.0))
+    finally:
+        loop.close()
+    if audio_bytes:
+        with TTS_CACHE_LOCK:
+            TTS_CACHE[cache_key] = audio_bytes
+            while len(TTS_CACHE) > 36:
+                TTS_CACHE.popitem(last=False)
+    return audio_bytes
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+os.makedirs(DATA_DIR, exist_ok=True)
+
+# -------- LOGGING (L-04) --------
+LOG_FILE = os.path.join(DATA_DIR, "homesaver.log")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(),
+        RotatingFileHandler(LOG_FILE, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger("homesaver.server")
+
+# -------- CONFIGURATION & SECRETS (C-01, C-02, H-03) --------
+PORT = int(os.environ.get("PORT") or os.environ.get("HOMESAVER_PORT") or "8080")
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_BODY_BYTES = 65536
+OFFLINE_HEARTBEAT_SEC = 30.0
+ALL_CLEAR_DEBOUNCE_SEC = 15.0
+
+NTFY_CONFIG_FILE = os.path.join(DATA_DIR, "ntfy_config.json")
+API_TOKEN_FILE = os.path.join(DATA_DIR, "api_token.txt")
+PAIRING_PIN_FILE = os.path.join(DATA_DIR, "pairing_pin.txt")
+
+# Strict static file allowlist — secrets, source code, data/, tests/ return 404 (C-01)
+PUBLIC_PATHS = {
+    "/",
+    "/index.html",
+    "/app.js",
+    "/styles.css",
+    "/sw.js",
+    "/manifest.json",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/js/auth.js",
+    "/js/metrics.js",
+    "/firmware/manifest.json",
+    "/firmware/merged.bin",
+}
+
+# Command Allowlist & Interlock Definitions (C-05, C-06)
+SAFE_COMMANDS = {
+    "FAN:ON",
+    "FAN:AUTO",
+    "WINDOW:OPEN",
+    "WINDOW:AUTO",
+    "BUZZER:MUTE",
+    "TEST_BUZZER",
+    "TEST_FAN",
+    "TEST_SERVO",
+    "HARDWARE_TEST",
+    "RELAY:FLIP",
+    "RELAY:LOW",
+    "RELAY:HIGH",
+    "ACK_ALARM",
+}
+GUARDED_COMMANDS = {
+    "FAN:OFF",
+    "WINDOW:CLOSE",
+    "RESET",
+    "EMERGENCY:OFF",
+    "CALIBRATE",
+    "BUZZER:OFF",
+    "BUZZER:ON",
+}
+THRESH_RE = re.compile(r"^THRESH:(\d{3,4})$")
+
+
+def _load_or_create_token() -> str:
+    env_tok = os.environ.get("HOMESAVER_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    if os.path.exists(API_TOKEN_FILE):
+        try:
+            with open(API_TOKEN_FILE, "r", encoding="utf-8") as f:
+                tok = f.read().strip()
+            if len(tok) >= 24:
+                return tok
+        except Exception:
+            pass
+    tok = secrets.token_urlsafe(32)
+    with open(API_TOKEN_FILE, "w", encoding="utf-8") as f:
+        f.write(tok)
+    return tok
+
+
+def _load_or_create_pairing_pin() -> str:
+    env_pin = os.environ.get("HOMESAVER_PAIRING_PIN", "").strip()
+    if env_pin:
+        return env_pin
+    pin = f"{secrets.randbelow(900000) + 100000}"
+    try:
+        with open(PAIRING_PIN_FILE, "w", encoding="utf-8") as f:
+            f.write(pin)
+    except Exception:
+        pass
+    return pin
+
+
+API_TOKEN = _load_or_create_token()
+PAIRING_PIN = _load_or_create_pairing_pin()
+
+# -------- RUNTIME STATE --------
+SYNC_LOCK = threading.Lock()
+SHARED_STATE = {
+    "updatedAt": 0.0,
+    "telemetry": None,
+    "everConnected": False,
+    "offlineAlertSent": False,
+}
+PENDING_COMMANDS = []
+WS_CLIENTS = {}  # {sock: threading.Lock()}
+WS_TICKETS = {}  # {ticket: expires_at}
+PAIR_ATTEMPTS = defaultdict(list)  # {ip: [timestamps]}
+
+ALERT_STATE = {
+    "active": False,
+    "cause": "",
+    "startedAt": 0.0,
+    "lastSentAt": 0.0,
+    "escalationIdx": 0,
+    "acked": False,
+    "safeSince": 0.0,
+    "lastFaultPushAt": 0.0,
+}
+ESCALATION_DELAYS = (0.0, 120.0, 300.0)  # Initial, +2 min, +5 min, then every 5 min
+
+ESP_BRIDGE = None
+HISTORY_STORE = HistoryStore()
+
+
+# -------- COMMAND ALLOWLIST & INTERLOCK (C-05) --------
+def vet_command(cmd: str, tel: dict = None, confirmed: bool = False):
+    """Validate command against strict allowlist and active-alarm safety interlocks."""
+    if not isinstance(cmd, str):
+        return None
+    clean = cmd.strip().upper()
+    if not clean:
+        return None
+    # Strip explicit CONFIRM: prefix if supplied by a confirmed action
+    if clean.startswith("CONFIRM:"):
+        confirmed = True
+        clean = clean[8:].strip()
+
+    tel = tel if isinstance(tel, dict) else {}
+    alarm_active = bool(tel.get("alarm") or tel.get("emergency") or tel.get("heatAlert"))
+
+    m = THRESH_RE.match(clean)
+    if m:
+        val = int(m.group(1))
+        if not (metrics.MIN_THRESH_ADC <= val <= metrics.MAX_THRESH_ADC):
+            return None
+        if alarm_active:
+            return None  # Never allow raising/changing threshold during an active alarm
+        return f"THRESH:{val}"
+
+    if clean in SAFE_COMMANDS or clean == "EMERGENCY:ON":
+        return clean
+
+    if clean in GUARDED_COMMANDS:
+        if alarm_active and not confirmed:
+            return None  # Interlock: block disabling safety actuators during an active alarm
+        return f"CONFIRM:{clean}" if (alarm_active and confirmed) else clean
+
+    return None
+
+
+# -------- WEBSOCKET RFC 6455 HELPERS (M-07) --------
+def ws_encode_frame(payload_bytes: bytes, opcode: int = 0x1) -> bytes:
+    length = len(payload_bytes)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    if length < 126:
+        header.append(length)
+    elif length < 65536:
+        header.append(126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(127)
+        header.extend(struct.pack("!Q", length))
+    return bytes(header) + payload_bytes
+
+
+def ws_send_json(sock, obj: dict) -> bool:
+    frame = ws_encode_frame(json.dumps(obj).encode("utf-8"), opcode=0x1)
+    with SYNC_LOCK:
+        lock = WS_CLIENTS.get(sock)
+    if not lock:
+        return False
+    try:
+        with lock:
+            sock.sendall(frame)
+        return True
+    except Exception:
+        ws_remove_client(sock)
+        return False
+
+
+def ws_remove_client(sock):
+    changed = False
+    with SYNC_LOCK:
+        if sock in WS_CLIENTS:
+            del WS_CLIENTS[sock]
+            changed = True
+        count = len(WS_CLIENTS)
+    try:
+        sock.close()
+    except Exception:
+        pass
+    if changed:
+        ws_broadcast({"type": "peers", "count": count})
+
+
+def ws_broadcast(obj: dict, exclude=None):
+    frame = ws_encode_frame(json.dumps(obj).encode("utf-8"), opcode=0x1)
+    with SYNC_LOCK:
+        targets = [(s, lk) for s, lk in WS_CLIENTS.items() if s is not exclude]
+    dead = []
+    for s, lk in targets:
+        try:
+            with lk:
+                s.sendall(frame)
+        except Exception:
+            dead.append(s)
+    for s in dead:
+        ws_remove_client(s)
+
+
+def ws_recv_exact(sock, n: int):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def ws_read_message(sock, require_mask: bool = True):
+    """RFC 6455 frame reader with masked-client enforcement and continuation frame assembly."""
+    fragments = bytearray()
+    msg_opcode = None
+
+    while True:
+        head = ws_recv_exact(sock, 2)
+        if not head:
+            return None, None
+        fin = (head[0] & 0x80) != 0
+        opcode = head[0] & 0x0F
+        masked = (head[1] & 0x80) != 0
+        length = head[1] & 0x7F
+
+        if require_mask and not masked:
+            # RFC 6455 §5.1: server MUST close connection upon unmasked client frame
+            try:
+                sock.sendall(ws_encode_frame(struct.pack("!H", 1002), opcode=0x8))
+            except Exception:
+                pass
+            return None, None
+
+        if length == 126:
+            ext = ws_recv_exact(sock, 2)
+            if not ext:
+                return None, None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = ws_recv_exact(sock, 8)
+            if not ext:
+                return None, None
+            length = struct.unpack("!Q", ext)[0]
+
+        if length > 262144 or (len(fragments) + length) > 262144:
+            return None, None
+
+        mask_key = ws_recv_exact(sock, 4) if masked else None
+        if masked and not mask_key:
+            return None, None
+
+        payload = ws_recv_exact(sock, length) if length else b""
+        if payload is None:
+            return None, None
+        if masked:
+            payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+
+        # Control frames (close=0x8, ping=0x9, pong=0xA)
+        if opcode >= 0x8:
+            return opcode, payload
+
+        if opcode == 0x0:
+            if msg_opcode is None:
+                return None, None  # Unexpected continuation frame
+            fragments.extend(payload)
+        else:
+            msg_opcode = opcode
+            fragments = bytearray(payload)
+
+        if fin:
+            return msg_opcode, bytes(fragments)
+
+
+def get_lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+# -------- NTFY & PUSH ALERTS (H-03, H-05, H-07, M-08) --------
+def load_ntfy_topic() -> str:
+    try:
+        if os.path.exists(NTFY_CONFIG_FILE):
+            with open(NTFY_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            saved = re.sub(r"[^a-zA-Z0-9_-]", "", str(data.get("topic", "")).strip())
+            if saved:
+                return saved
+    except Exception:
+        pass
+    # Generate high-entropy 128-bit unguessable topic (fixes H-03)
+    return save_ntfy_topic("hs-" + secrets.token_hex(16))
+
+
+def save_ntfy_topic(topic: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", (topic or "").strip())
+    if not clean:
+        clean = "hs-" + secrets.token_hex(16)
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(NTFY_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump({"topic": clean}, f, indent=2)
+    except Exception as exc:
+        logger.warning("Failed to save ntfy topic: %s", exc)
+    return clean
+
+
+def send_ntfy_push(topic: str, title: str, message: str, priority: str = "5"):
+    clean_topic = re.sub(r"[^a-zA-Z0-9_-]", "", (topic or "").strip())
+    if not clean_topic:
+        return False, "Empty topic"
+    conn = http.client.HTTPSConnection("ntfy.sh", 443, timeout=6.0)
+    try:
+        headers = {
+            "Title": title,
+            "Priority": str(priority),
+            "Tags": "warning,rotating_light",
+            "Content-Type": "text/plain; charset=utf-8",
+        }
+        conn.request("POST", "/" + clean_topic, body=message.encode("utf-8"), headers=headers)
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status < 400, f"HTTP {resp.status}"
+    except Exception as exc:
+        logger.warning("ntfy push error: %s", exc)
+        return False, str(exc)
+    finally:
+        conn.close()
+
+
+def trigger_server_ntfy_async(title: str, message: str, priority: str = "5") -> bool:
+    topic = load_ntfy_topic()
+    if not topic:
+        return False
+    threading.Thread(
+        target=send_ntfy_push,
+        args=(topic, title, message, priority),
+        daemon=True,
+    ).start()
+    return True
+
+
+def trigger_native_web_push_async(title: str, message: str, urgent: bool = True, url: str = "/"):
+    threading.Thread(
+        target=webpush_native.broadcast_web_push,
+        args=(title, message, urgent, url),
+        daemon=True,
+    ).start()
+
+
+def acknowledge_active_alert() -> bool:
+    with SYNC_LOCK:
+        was_active = ALERT_STATE["active"]
+        ALERT_STATE["acked"] = True
+    if ESP_BRIDGE:
+        ESP_BRIDGE.send_command("ACK_ALARM")
+    return was_active
+
+
+def maybe_auto_push_alarm(raw_tel: dict):
+    """Alert escalation, cause accuracy, fault notification, and debounced All-Clear (C-03, H-05, H-07, M-08)."""
+    if not isinstance(raw_tel, dict):
+        return
+    tel = metrics.coerce_telemetry(raw_tel)
+    # Never push real alarms for Demo Sim / test telemetry (fixes H-05)
+    if tel.get("test"):
+        return
+
+    now = time.time()
+    gas = tel["gas"]
+    gas_index = tel["gasIndex"]
+    ppm = tel["ppm"]
+    thresh = tel["thresh"]
+    temp_c = tel["tempC"]
+    hum = tel["humidity"]
+    dht_ok = tel["dhtOk"]
+    light_state = tel["lightState"]
+    heat_alert = tel["heatAlert"]
+    alarm = tel["alarm"]
+    emergency = tel["emergency"]
+    fault = tel["fault"]
+    gas_health = tel["gasHealth"]
+    dht_health = tel["dhtHealth"]
+
+    # 1. Equipment Fault Push (C-03) — separate 5-minute cooldown
+    if fault:
+        send_fault = False
+        with SYNC_LOCK:
+            if (now - ALERT_STATE["lastFaultPushAt"]) >= 300.0:
+                ALERT_STATE["lastFaultPushAt"] = now
+                send_fault = True
+        if send_fault:
+            fault_parts = []
+            if gas_health != "OK":
+                fault_parts.append(f"Gas sensor ({gas_health})")
+            if dht_health in ("FAULT", "DISCONNECTED"):
+                fault_parts.append(f"DHT11 ({dht_health})")
+            detail = ", ".join(fault_parts) or "Sensor fault detected"
+            title = "HomeSaver EQUIPMENT FAULT"
+            msg = f"Monitoring degraded: {detail}. Check wiring immediately."
+            logger.warning("Pushing equipment fault alert: %s", msg)
+            trigger_native_web_push_async(title, msg, urgent=True, url="/")
+            trigger_server_ntfy_async(title, msg, "4")
+
+    # 2. Active Safety Alarm Escalation & Debounced All-Clear (M-08)
+    is_in_alarm = bool(alarm or emergency or heat_alert)
+    if not is_in_alarm:
+        send_all_clear = False
+        prev_cause = ""
+        with SYNC_LOCK:
+            if ALERT_STATE["active"]:
+                if ALERT_STATE["safeSince"] == 0.0:
+                    ALERT_STATE["safeSince"] = now
+                elif (now - ALERT_STATE["safeSince"]) >= ALL_CLEAR_DEBOUNCE_SEC:
+                    prev_cause = ALERT_STATE["cause"]
+                    ALERT_STATE["active"] = False
+                    ALERT_STATE["acked"] = False
+                    ALERT_STATE["escalationIdx"] = 0
+                    ALERT_STATE["safeSince"] = 0.0
+                    send_all_clear = True
+        if send_all_clear:
+            title = "HomeSaver ALL CLEAR"
+            msg = f"Readings returned to safe levels after {prev_cause or 'alert'} (Gas {gas} ADC / Index {gas_index})."
+            logger.info("Sending All-Clear notification: %s", msg)
+            trigger_native_web_push_async(title, msg, urgent=False, url="/")
+            trigger_server_ntfy_async(title, msg, "3")
+        return
+
+    # Determine accurate cause (H-05 & H-07)
+    gas_high = gas >= thresh
+    if emergency and not gas_high and not heat_alert:
+        cause = "Manual Emergency"
+        title = "HomeSaver MANUAL EMERGENCY ACTIVE"
+        base_msg = f"Manual emergency protocol triggered (Gas {gas} ADC, fan ON, window OPEN)."
+    elif heat_alert and gas_high:
+        cause = "Gas + High Temperature"
+        title = "HomeSaver GAS + HIGH-TEMP ALERT"
+        base_msg = f"CRITICAL: Elevated gas ({gas} ADC / Index {gas_index}) + High Temperature ({temp_c:.1f} C). Ventilate and inspect immediately!"
+    elif heat_alert and not gas_high:
+        cause = "High Temperature Warning"
+        title = "HomeSaver HIGH-TEMPERATURE WARNING"
+        base_msg = f"URGENT: High room temperature ({temp_c:.1f} C) detected by DHT11. Inspect for overheating immediately!"
+    else:
+        cause = "Gas Alert"
+        title = "HomeSaver GAS LEAK ALERT"
+        base_msg = f"URGENT: Elevated gas detected ({gas} ADC / Index {gas_index} / ~{ppm} ppm est.). Ventilate immediately!"
+
+    env_bits = []
+    if dht_ok:
+        env_bits.append(f"{temp_c:.1f}C / {int(hum)}% RH")
+    if light_state == "Dark":
+        env_bits.append("Night Guard")
+    if env_bits:
+        base_msg += " | " + " · ".join(env_bits)
+
+    should_send = False
+    reminder_tag = ""
+    with SYNC_LOCK:
+        ALERT_STATE["safeSince"] = 0.0
+        if not ALERT_STATE["active"]:
+            ALERT_STATE["active"] = True
+            ALERT_STATE["cause"] = cause
+            ALERT_STATE["startedAt"] = now
+            ALERT_STATE["lastSentAt"] = now
+            ALERT_STATE["escalationIdx"] = 1
+            ALERT_STATE["acked"] = False
+            should_send = True
+        elif not ALERT_STATE["acked"]:
+            idx = ALERT_STATE["escalationIdx"]
+            if idx < len(ESCALATION_DELAYS):
+                needed = ESCALATION_DELAYS[idx]
+                if (now - ALERT_STATE["startedAt"]) >= needed:
+                    ALERT_STATE["escalationIdx"] = idx + 1
+                    ALERT_STATE["lastSentAt"] = now
+                    should_send = True
+                    reminder_tag = f" [Reminder {int(needed // 60)}m]"
+            elif (now - ALERT_STATE["lastSentAt"]) >= 300.0:
+                ALERT_STATE["lastSentAt"] = now
+                should_send = True
+                reminder_tag = " [Ongoing]"
+
+    if should_send:
+        full_title = title + reminder_tag
+        logger.warning("Dispatching alarm push: %s — %s", full_title, base_msg)
+        trigger_native_web_push_async(full_title, base_msg, urgent=True, url="/")
+        trigger_server_ntfy_async(full_title, base_msg, "5")
+
+
+def _heartbeat_watchdog_loop():
+    """Fail-loud server heartbeat: alerts if ESP32 stops streaming for >30s (C-03)."""
+    while True:
+        time.sleep(5.0)
+        send_offline = False
+        now = time.time()
+        paused = bool(ESP_BRIDGE and ESP_BRIDGE.get_status().get("paused"))
+        with SYNC_LOCK:
+            if (
+                SHARED_STATE["everConnected"]
+                and not SHARED_STATE["offlineAlertSent"]
+                and not paused
+                and SHARED_STATE["updatedAt"] > 0
+                and (now - SHARED_STATE["updatedAt"]) >= OFFLINE_HEARTBEAT_SEC
+            ):
+                SHARED_STATE["offlineAlertSent"] = True
+                send_offline = True
+        if send_offline:
+            title = "HomeSaver ESP32 OFFLINE"
+            msg = f"No telemetry received from ESP32 for over {int(OFFLINE_HEARTBEAT_SEC)} seconds. Gas monitoring may be interrupted!"
+            logger.error(msg)
+            trigger_native_web_push_async(title, msg, urgent=True, url="/")
+            trigger_server_ntfy_async(title, msg, "5")
+            ws_broadcast({"type": "device_offline", "since": now})
+
+
+def on_bridge_telemetry(raw_tel: dict):
+    tel = metrics.coerce_telemetry(raw_tel)
+    now = time.time()
+    was_offline = False
+    with SYNC_LOCK:
+        was_offline = SHARED_STATE["offlineAlertSent"]
+        SHARED_STATE["telemetry"] = tel
+        SHARED_STATE["updatedAt"] = now
+        if not tel.get("test"):
+            SHARED_STATE["everConnected"] = True
+            SHARED_STATE["offlineAlertSent"] = False
+    if was_offline and not tel.get("test"):
+        logger.info("ESP32 telemetry restored after offline period")
+        trigger_native_web_push_async("HomeSaver ESP32 Online", "ESP32 telemetry monitoring has resumed.", urgent=False)
+    HISTORY_STORE.add_sample(tel)
+    ws_broadcast({"type": "telemetry", "data": tel})
+    maybe_auto_push_alarm(tel)
+
+
+def on_bridge_disconnect():
+    with SYNC_LOCK:
+        SHARED_STATE["telemetry"] = None
+    ws_broadcast({"type": "telemetry", "data": {"connected": False}})
+
+
+# -------- OLLAMA & HARDENED INTENT PARSER (C-05, H-06, H-07) --------
+OLLAMA_HOST = os.environ.get("OLLAMA_SERVER_HOST", "127.0.0.1")
+OLLAMA_PORT = int(os.environ.get("OLLAMA_SERVER_PORT", "11434"))
+DEFAULT_MODEL = "qwen2.5:3b"
+
+# -------- LIVE OUTDOOR WEATHER & AIR QUALITY (Open-Meteo, Free, Zero API Key) --------
+WEATHER_DEFAULT_LAT = float(os.environ.get("HOMESAVER_LAT", "30.0444"))
+WEATHER_DEFAULT_LON = float(os.environ.get("HOMESAVER_LON", "31.2357"))
+WEATHER_DEFAULT_CITY = os.environ.get("HOMESAVER_CITY", "Cairo").strip() or "Cairo"
+WEATHER_CACHE_TTL_SEC = 600.0
+WEATHER_CACHE = {}
+WEATHER_LOCK = threading.Lock()
+MORNING_BRIEF_DATE_FILE = os.path.join(DATA_DIR, "morning_brief_date.txt")
+
+WMO_WEATHER_MAP = {
+    0: ("Clear Sky", "مشمس وصافي"),
+    1: ("Mainly Clear", "صافي غالباً"),
+    2: ("Partly Cloudy", "غائم جزئياً"),
+    3: ("Overcast", "غائم كلياً"),
+    45: ("Foggy", "ضباب خفيف"),
+    48: ("Dense Fog", "ضباب كثيف"),
+    51: ("Light Drizzle", "رذاذ خفيف"),
+    53: ("Drizzle", "رذاذ متوسط"),
+    55: ("Heavy Drizzle", "رذاذ غزير"),
+    56: ("Freezing Drizzle", "رذاذ بارد"),
+    57: ("Heavy Freezing Drizzle", "رذاذ بارد كثيف"),
+    61: ("Light Rain", "أمطار خفيفة"),
+    63: ("Moderate Rain", "أمطار متوسطة"),
+    65: ("Heavy Rain", "أمطار غزيرة"),
+    66: ("Freezing Rain", "أمطار باردة"),
+    67: ("Heavy Freezing Rain", "أمطار باردة غزيرة"),
+    71: ("Light Snow", "ثلوج خفيفة"),
+    73: ("Moderate Snow", "ثلوج متوسطة"),
+    75: ("Heavy Snow", "ثلوج غزيرة"),
+    77: ("Snow Grains", "حبيبات ثلج"),
+    80: ("Rain Showers", "زخات مطر خفيفة"),
+    81: ("Moderate Showers", "زخات مطر متوسطة"),
+    82: ("Violent Showers", "زخات مطر غزيرة"),
+    85: ("Snow Showers", "زخات ثلج"),
+    86: ("Heavy Snow Showers", "زخات ثلج غزيرة"),
+    95: ("Thunderstorm", "عاصفة رعدية"),
+    96: ("Thunderstorm & Hail", "عاصفة رعدية وبرد"),
+    99: ("Severe Thunderstorm", "عاصفة رعدية شديدة"),
+}
+
+
+def _wind_direction_labels(deg) -> tuple:
+    try:
+        d = float(deg) % 360.0
+    except (TypeError, ValueError):
+        return "N", "شمالية"
+    dirs_en = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+    dirs_ar = ["شمالية", "شمالية شرقية", "شرقية", "جنوبية شرقية", "جنوبية", "جنوبية غربية", "غربية", "شمالية غربية"]
+    idx = int((d + 22.5) // 45) % 8
+    return dirs_en[idx], dirs_ar[idx]
+
+
+def _aqi_labels(aqi) -> tuple:
+    if aqi is None:
+        return "Unknown", "غير متاح"
+    try:
+        val = float(aqi)
+    except (TypeError, ValueError):
+        return "Unknown", "غير متاح"
+    if val <= 50:
+        return "Good", "جيد جداً"
+    if val <= 100:
+        return "Moderate", "متوسط"
+    if val <= 150:
+        return "Sensitive", "متوسط للحساسين"
+    if val <= 200:
+        return "Unhealthy", "غير صحي"
+    return "Very Unhealthy", "ملوث بشدة"
+
+
+def classify_weather_theme(weather_code: int, is_day: bool, wind_speed: float, wind_gusts: float = 0.0, cloud_cover: float = 0.0, temp_c: float = 22.0) -> str:
+    """Map live outdoor weather into one of 5 living hero banner themes: sunny, cloudy, rainy, windy, night."""
+    code = int(weather_code or 0)
+    if code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99):
+        return "rainy"
+    if float(wind_speed or 0) >= 24.0 or float(wind_gusts or 0) >= 35.0:
+        return "windy"
+    if not is_day and code in (0, 1):
+        return "night"
+    if code in (2, 3, 45, 48) or float(cloud_cover or 0) >= 65.0 or (float(temp_c or 22.0) <= 15.0 and float(cloud_cover or 0) >= 40.0):
+        return "cloudy"
+    return "sunny" if is_day else "night"
+
+
+def _http_get_json(url: str, timeout: float = 6.0) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "HomeSaver-AI/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw)
+
+
+def fetch_live_weather(lat: float = None, lon: float = None, force: bool = False, city: str = None) -> dict:
+    """Fetch & cache live outdoor weather + modeled air quality from Open-Meteo (free, no API key)."""
+    use_lat = WEATHER_DEFAULT_LAT if lat is None else max(-90.0, min(90.0, float(lat)))
+    use_lon = WEATHER_DEFAULT_LON if lon is None else max(-180.0, min(180.0, float(lon)))
+    clean_city = re.sub(r"[^\w\s\-,]", "", str(city or "")).strip()[:40] if city else ""
+    cache_key = f"{round(use_lat, 2)}:{round(use_lon, 2)}"
+    now = time.time()
+
+    with WEATHER_LOCK:
+        cached = WEATHER_CACHE.get(cache_key)
+        if cached and not force and (now - cached.get("fetchedAt", 0)) < WEATHER_CACHE_TTL_SEC:
+            res = dict(cached)
+            if clean_city:
+                res["city"] = clean_city
+            return res
+
+    wx_url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={use_lat:.4f}&longitude={use_lon:.4f}"
+        "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,"
+        "surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m"
+        "&daily=temperature_2m_max,temperature_2m_min,weather_code,wind_speed_10m_max,precipitation_probability_max"
+        "&timezone=auto&forecast_days=7"
+    )
+    aq_url = (
+        f"https://air-quality-api.open-meteo.com/v1/air-quality?latitude={use_lat:.4f}&longitude={use_lon:.4f}"
+        "&current=us_aqi,european_aqi,pm2_5,pm10,uv_index&timezone=auto"
+    )
+
+    try:
+        wx = _http_get_json(wx_url, timeout=6.0)
+    except Exception as exc:
+        logger.warning("Open-Meteo weather fetch failed: %s", exc)
+        with WEATHER_LOCK:
+            if cached:
+                stale = dict(cached)
+                stale["stale"] = True
+                return stale
+        return {"available": False, "error": str(exc), "theme": "sunny"}
+
+    aq = {}
+    try:
+        aq = _http_get_json(aq_url, timeout=5.0)
+    except Exception as exc:
+        logger.debug("Open-Meteo air-quality fetch skipped: %s", exc)
+
+    cur = wx.get("current") or {}
+    daily = wx.get("daily") or {}
+    aq_cur = aq.get("current") or {}
+
+    code = int(cur.get("weather_code") or 0)
+    is_day = bool(cur.get("is_day", 1))
+    temp_c = round(float(cur.get("temperature_2m") or 0.0), 1)
+    feels_c = round(float(cur.get("apparent_temperature") or temp_c), 1)
+    humidity = int(round(float(cur.get("relative_humidity_2m") or 0)))
+    cloud_cover = int(round(float(cur.get("cloud_cover") or 0)))
+    pressure_hpa = round(float(cur.get("surface_pressure") or 1013.0), 1)
+    wind_kmh = round(float(cur.get("wind_speed_10m") or 0.0), 1)
+    wind_gusts = round(float(cur.get("wind_gusts_10m") or wind_kmh), 1)
+    wind_deg = int(round(float(cur.get("wind_direction_10m") or 0)))
+    wdir_en, wdir_ar = _wind_direction_labels(wind_deg)
+
+    t_max_arr = daily.get("temperature_2m_max") or []
+    t_min_arr = daily.get("temperature_2m_min") or []
+    d_time_arr = daily.get("time") or []
+    d_code_arr = daily.get("weather_code") or []
+    d_wind_arr = daily.get("wind_speed_10m_max") or []
+    d_prec_arr = daily.get("precipitation_probability_max") or []
+    temp_max = round(float(t_max_arr[0]), 1) if t_max_arr else temp_c
+    temp_min = round(float(t_min_arr[0]), 1) if t_min_arr else temp_c
+
+    ar_days = ["الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+    en_days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    weekly = []
+    for idx in range(min(7, len(t_max_arr), len(t_min_arr))):
+        d_code = int(d_code_arr[idx]) if idx < len(d_code_arr) and d_code_arr[idx] is not None else 0
+        d_wind = round(float(d_wind_arr[idx]), 1) if idx < len(d_wind_arr) and d_wind_arr[idx] is not None else 0.0
+        d_prec = int(round(float(d_prec_arr[idx]))) if idx < len(d_prec_arr) and d_prec_arr[idx] is not None else 0
+        d_en, d_ar = WMO_WEATHER_MAP.get(d_code, ("Clear Sky", "صافي"))
+        d_theme = classify_weather_theme(d_code, True, d_wind, d_wind, 0.0, float(t_max_arr[idx]))
+        date_str = str(d_time_arr[idx]) if idx < len(d_time_arr) else ""
+        if idx == 0:
+            lbl_ar, lbl_en = "اليوم", "Today"
+        elif idx == 1:
+            lbl_ar, lbl_en = "غداً", "Tomorrow"
+        else:
+            try:
+                wd = datetime.date.fromisoformat(date_str).weekday()
+                lbl_ar, lbl_en = ar_days[wd], en_days[wd]
+            except Exception:
+                lbl_ar, lbl_en = date_str, date_str
+        weekly.append({
+            "date": date_str,
+            "dayAr": lbl_ar,
+            "dayEn": lbl_en,
+            "tempMaxC": round(float(t_max_arr[idx]), 1),
+            "tempMinC": round(float(t_min_arr[idx]), 1),
+            "weatherCode": d_code,
+            "conditionAr": d_ar,
+            "conditionEn": d_en,
+            "theme": d_theme,
+            "windMaxKmh": d_wind,
+            "precipProb": d_prec,
+        })
+
+    us_aqi = aq_cur.get("us_aqi")
+    pm25 = aq_cur.get("pm2_5")
+    pm10 = aq_cur.get("pm10")
+    uv_idx = aq_cur.get("uv_index")
+    aqi_en, aqi_ar = _aqi_labels(us_aqi)
+
+    cond_en, cond_ar = WMO_WEATHER_MAP.get(code, ("Clear Sky", "صافي"))
+    if not is_day and code == 0:
+        cond_en, cond_ar = "Clear Night", "ليلة صافية"
+    theme = classify_weather_theme(code, is_day, wind_kmh, wind_gusts, cloud_cover, temp_c)
+
+    city_label = clean_city or (WEATHER_DEFAULT_CITY if (abs(use_lat - WEATHER_DEFAULT_LAT) < 0.08 and abs(use_lon - WEATHER_DEFAULT_LON) < 0.08) else f"{use_lat:.2f}, {use_lon:.2f}")
+    result = {
+        "available": True,
+        "stale": False,
+        "source": "Open-Meteo (modeled)",
+        "city": city_label,
+        "lat": round(use_lat, 4),
+        "lon": round(use_lon, 4),
+        "fetchedAt": now,
+        "tempC": temp_c,
+        "feelsLikeC": feels_c,
+        "tempMaxC": temp_max,
+        "tempMinC": temp_min,
+        "humidity": humidity,
+        "cloudCover": cloud_cover,
+        "pressureHpa": pressure_hpa,
+        "windKmh": wind_kmh,
+        "windGustsKmh": wind_gusts,
+        "windDeg": wind_deg,
+        "windDirEn": wdir_en,
+        "windDirAr": wdir_ar,
+        "weatherCode": code,
+        "isDay": is_day,
+        "conditionEn": cond_en,
+        "conditionAr": cond_ar,
+        "theme": theme,
+        "aqi": int(round(float(us_aqi))) if us_aqi is not None else None,
+        "aqiLabelEn": aqi_en,
+        "aqiLabelAr": aqi_ar,
+        "pm25": round(float(pm25), 1) if pm25 is not None else None,
+        "pm10": round(float(pm10), 1) if pm10 is not None else None,
+        "uvIndex": round(float(uv_idx), 1) if uv_idx is not None else None,
+        "weekly": weekly,
+    }
+    with WEATHER_LOCK:
+        WEATHER_CACHE[cache_key] = dict(result)
+    return result
+
+
+def build_daily_greeting(wx: dict, tel: dict = None) -> dict:
+    """Build a compact, warm time-of-day Arabic/English greeting combining weather + home safety status."""
+    hour = datetime.datetime.now().hour
+    if 5 <= hour < 12:
+        title_ar, title_en = "صباح الخير! إزيك عامل إيه؟", "Good morning! How are you doing?"
+    elif 12 <= hour < 17:
+        title_ar, title_en = "مساء النور! إزيك عامل إيه؟", "Good afternoon! How's your day?"
+    elif 17 <= hour < 22:
+        title_ar, title_en = "مساء الفل! إزيك عامل إيه؟", "Good evening! How are you doing?"
+    else:
+        title_ar, title_en = "أهلاً بيك! إزيك عامل إيه؟", "Hey there! All quiet tonight."
+
+    t = metrics.coerce_telemetry(tel or {})
+    home_ar = (
+        f"البيت آمن ({t['safetyScore']}%) والغاز {t['gas']} ADC"
+        if t.get("connected") and not t.get("alarm") and not t.get("emergency")
+        else ("تنبيه نشط بالبيت!" if (t.get("alarm") or t.get("emergency")) else "البيت في وضع الاستعداد")
+    )
+    home_en = (
+        f"Home safe ({t['safetyScore']}%, Gas {t['gas']} ADC)"
+        if t.get("connected") and not t.get("alarm") and not t.get("emergency")
+        else ("Home alert active!" if (t.get("alarm") or t.get("emergency")) else "Home monitor standing by")
+    )
+
+    if wx and wx.get("available"):
+        aqi_part_ar = f" · جودة الهواء {wx['aqi']} ({wx['aqiLabelAr']})" if wx.get("aqi") is not None else ""
+        aqi_part_en = f" · AQI {wx['aqi']} ({wx['aqiLabelEn']})" if wx.get("aqi") is not None else ""
+        short_ar = (
+            f"الطقس {wx['conditionAr']} {wx['tempC']}°C (العظمى {wx['tempMaxC']}° / الصغرى {wx['tempMinC']}°)، "
+            f"الرياح {wx['windKmh']} كم/س ({wx['windDirAr']})، الضغط {wx['pressureHpa']} hPa{aqi_part_ar} — {home_ar}."
+        )
+        short_en = (
+            f"{wx['conditionEn']} {wx['tempC']}°C (H {wx['tempMaxC']}° / L {wx['tempMinC']}°), "
+            f"Wind {wx['windKmh']} km/h {wx['windDirEn']}, Pressure {wx['pressureHpa']} hPa{aqi_part_en} — {home_en}."
+        )
+    else:
+        short_ar = f"{home_ar}."
+        short_en = f"{home_en}."
+    return {"titleAr": title_ar, "titleEn": title_en, "shortAr": short_ar, "shortEn": short_en}
+
+
+def _morning_briefing_loop():
+    """Send one compact daily morning greeting push notification around 08:00 local time."""
+    while True:
+        time.sleep(60.0)
+        try:
+            now_dt = datetime.datetime.now()
+            if not (now_dt.hour == 8 and now_dt.minute <= 15):
+                continue
+            today_str = now_dt.strftime("%Y-%m-%d")
+            if os.path.exists(MORNING_BRIEF_DATE_FILE):
+                with open(MORNING_BRIEF_DATE_FILE, "r", encoding="utf-8") as f:
+                    if f.read().strip() == today_str:
+                        continue
+            wx = fetch_live_weather(force=True)
+            with SYNC_LOCK:
+                tel = dict(SHARED_STATE["telemetry"]) if SHARED_STATE["telemetry"] else {}
+            greet = build_daily_greeting(wx, tel)
+            title = greet["titleAr"]
+            body = greet["shortAr"]
+            trigger_native_web_push_async(title, body, urgent=False)
+            trigger_server_ntfy_async(title, body, priority="3")
+            with open(MORNING_BRIEF_DATE_FILE, "w", encoding="utf-8") as f:
+                f.write(today_str)
+            logger.info("Daily morning briefing sent for %s", today_str)
+        except Exception as exc:
+            logger.debug("Morning briefing check error: %s", exc)
+
+
+SYSTEM_PROMPT = """You are HomeSaver AI, an intelligent, responsive Smart Home Gas & High-Temperature Safety Assistant for the HomeSaver ESP32 Assistive Monitoring System (prototype; not a certified life-safety device).
+Never mention Ollama, Qwen, model names, or being an LLM. Never use emojis, markdown stars, or raw symbols because your replies may be spoken aloud.
+
+You have live telemetry from the home's ESP32 AND live outdoor weather & modeled air quality (Open-Meteo):
+- Gas Sensor (MQ P34): Gas ADC, Relative Gas Index, estimated LPG PPM, estimated % LEL (divisor 20,000), baseline, peak, alarm threshold ON/OFF, rate-of-rise (ADC/s), wiring health
+- Climate Sensor (DHT11 P14): Room Temperature (°C), Humidity (%), High-Temperature Warning (>=45°C), wiring health
+- Ambient Light Sensor (LDR P35): Light percentage (%), Light State (Bright/Dim/Dark), wiring health
+- Outdoor Weather & Air (Open-Meteo): Temperature (°C), Daily High/Low (°C), Condition, Wind Speed/Gusts/Direction (km/h), Surface Pressure (hPa), Modeled US AQI & PM2.5
+- Actuators: Exhaust Fan (ON/OFF/AUTO), Servo Window Shutter (OPEN 90° / CLOSED 0°), Alarm Buzzer (ON/OFF/MUTE), Relay Polarity (LOW/HIGH/FLIP), Emergency Protocol
+- Safety Disclaimer: Never claim certified fire protection; describe DHT11 >=45°C accurately as a High-Temperature Warning.
+
+Rules:
+1. Reply in the SAME language the user writes in (warm, natural Egyptian Arabic if Arabic; clear, concise English if English).
+2. Be direct, obedient, and helpful: confirm executed actions clearly with live numbers and percentages. When asked about outdoor weather, wind, pressure, air quality, or a morning briefing, report the live Open-Meteo numbers warmly alongside home status.
+3. NEVER emit [ACTION:...] tags when the user asks a purely informational question or uses negation (e.g., "is there any danger?", "do not turn on the fan", "متشغلش المروحة").
+4. For reports, summaries, stats, percentages, or charts, include exact numbers and percentages and append [ACTION:SHOW_CHART].
+5. Valid Hardware Action Tags (only when explicitly commanded):
+   - [ACTION:FAN:ON] / [ACTION:FAN:OFF] / [ACTION:FAN:AUTO]
+   - [ACTION:WINDOW:OPEN] / [ACTION:WINDOW:CLOSE] / [ACTION:WINDOW:AUTO]
+   - [ACTION:BUZZER:ON] / [ACTION:BUZZER:OFF] / [ACTION:BUZZER:MUTE]
+   - [ACTION:TEST_BUZZER] / [ACTION:TEST_FAN] / [ACTION:TEST_SERVO] / [ACTION:HARDWARE_TEST]
+   - [ACTION:RELAY:FLIP] / [ACTION:RELAY:LOW] / [ACTION:RELAY:HIGH]
+   - [ACTION:EMERGENCY:ON] / [ACTION:EMERGENCY:OFF] / [ACTION:ACK_ALARM]
+   - [ACTION:THRESH:1500] (400-2500; Sleep=1100, Away=1250, Normal=1500, Kitchen=1650)
+   - [ACTION:CALIBRATE] / [ACTION:RESET] / [ACTION:SHOW_CHART]"""
+
+
+def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
+    conn = http.client.HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=timeout)
+    try:
+        headers = {"Content-Type": "application/json"} if payload is not None else {}
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        if resp.status >= 400:
+            return False, f"HTTP {resp.status}"
+        return True, json.loads(raw)
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        conn.close()
+
+
+def pick_primary_qwen_3b():
+    ok, data = ollama_request("GET", "/api/tags", timeout=2.0)
+    if not ok:
+        return False, DEFAULT_MODEL
+    models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
+    for pref in ("qwen2.5:3b", "qwen2.5-coder:3b", "qwen2.5", "qwen"):
+        for m in models:
+            if pref in m.lower():
+                return True, m
+    return (True, models[0]) if models else (False, DEFAULT_MODEL)
+
+
+FRANCO_MAP = [
+    (r"\b(?:shaghal|shghal|sha8al|shaggal)\b", "شغل"),
+    (r"\b(?:2efel|efel|eqfel|aqfel|2fel|efsel|afsel)\b", "اقفل"),
+    (r"\b(?:etfi|tfi|atfi|taffi)\b", "اطفي"),
+    (r"\b(?:wa2af|wa2ef|waqaf|waqef)\b", "وقف"),
+    (r"\b(?:efta7|eftah|afta7|aftah)\b", "افتح"),
+    (r"\b(?:marwa7a|marwaha|marwa7ah|shafat|shaffat)\b", "مروحه"),
+    (r"\b(?:shobak|shbak|shobbak|shebak)\b", "شباك"),
+    (r"\b(?:bazar|bazr|bezer|bzzr|siren|garas|safara)\b", "بزر"),
+    (r"\b(?:hawy|hawwi|hawi)\b", "هوي البيت"),
+    (r"\b(?:ta2rir|taqrir|takrir)\b", "تقرير"),
+    (r"\b(?:mo7aka|mohaka|mo7akah|mohakah)\b", "محاكاه"),
+    (r"\b(?:ekhteber|e5teber|ekhtebar|e5tebar|garab|garrab)\b", "اختبر"),
+    (r"\b(?:tawari2|taware2|tawari)\b", "طواري"),
+    (r"\b(?:3ayer|3ayir|mo3ayra)\b", "عاير"),
+    (r"\b(?:skot|oskot|esket|ektem|aktem)\b", "اسكت"),
+    (r"\b(?:elghi|alghi|el8i)\b", "الغي"),
+    (r"\b(?:el\s+beit|elbeit|el\s+sha2a)\b", "البيت"),
+    (r"\b(?:kol\s+7aga|kol\s+haga|kolo)\b", "كل حاجه"),
+    (r"\b(?:awamer|el\s+awamer)\b", "الاوامر"),
+    (r"\b(?:momken|mumken|te2dar|law\s+sama7t)\b", "ممكن"),
+]
+
+
+def _is_arabic(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", text or ""))
+
+
+def _norm_ar(text: str) -> str:
+    s = (text or "").lower().strip()
+    # Strip Arabic diacritics (tashkeel) and tatweel
+    s = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", s)
+    s = re.sub(r"[أإآ]", "ا", s)
+    s = s.replace("ة", "ه").replace("ى", "ي").replace("ئ", "ي").replace("ؤ", "و")
+    # Separate Arabic conjunction 'و' attached before 'ال' (e.g. والبزر -> و البزر, والمروحه -> و المروحه)
+    s = re.sub(r"(?<!\w)وال(?=\w{2,})", "و ال", s)
+    # Normalize common Franco-Arab / Arabizi tokens
+    for pat, repl in FRANCO_MAP:
+        s = re.sub(pat, repl, s)
+    return s
+
+
+def _has_word(text: str, words) -> bool:
+    for w in words:
+        if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text):
+            return True
+    return False
+
+
+# Polite command prefixes that should execute even if phrased with a question mark
+POLITE_REQUEST_RE = re.compile(
+    r"^\s*(?:can you|could you|would you|will you|please|pls|plz|kindly|go ahead and|ممكن|تقدر|ينفع|لو سمحت|من فضلك|يا ريت|ياريت|عايزك|عاوزك|محتاجك|بقولك|اعمل معروف)\b"
+)
+QUESTION_PREFIX_RE = re.compile(
+    r"^\s*(?:is|are|was|were|do|does|did|what|which|who|where|when|why|how|tell me about|explain|could you explain|can you explain|هل|ايه|ما هي|ما هو|كام|كم|كيف|ازاي|ليه|فين|قولي عن|احكيلي عن)\b"
+)
+NEGATION_RE = re.compile(
+    r"(?<!\w)(?:do\s+not|don['’]?t|dont|does\s+not|doesn['’]?t|never|no\s+longer|stop\s+trying\s+to|not\s+(?:turn|open|close|start|run|enable|trigger|activate|ring|reset|calibrate)|لا\s+(?:تشغل|تفتح|تقفل|تفصل|تطفي|تعمل|تضرب|توقف|تعاير)|مش\s+(?:عايز|عاوز|تشغل|تفتح|تقفل|تقفلش|تشغلش)|متشغلش|ماتشغلش|متفتحش|ماتفتحش|متقفلش|ماتقفلش|متفصلش|ماتفصلش|متطفيش|ماتطفيش|متضربش|ماتضربش|بلاش|اوعي|اوعى)(?!\w)"
+)
+
+
+def _is_polite_request(clause: str) -> bool:
+    c = clause.strip()
+    if not POLITE_REQUEST_RE.search(c):
+        return False
+    # Do not treat "can you explain ..." or "ممكن تقولي عن ..." as a hardware command
+    if re.search(r"\b(?:explain|tell me about|تقلي عن|تقولي عن|تشرح|تحكيلي)\b", c):
+        return False
+    return True
+
+
+def _is_question(clause: str) -> bool:
+    if _is_polite_request(clause):
+        return False
+    if "?" in clause or "؟" in clause:
+        return True
+    return bool(QUESTION_PREFIX_RE.search(clause))
+
+
+def _is_negated(clause: str) -> bool:
+    return bool(NEGATION_RE.search(clause))
+
+
+def _detect_recent_device(history=None, tel: dict = None) -> str:
+    """Infer which actuator a follow-up pronoun (اقفله / شغله / turn it off) refers to."""
+    buzzer_keys = ["buzzer", "siren", "beeper", "بازر", "البازر", "بزر", "البزر", "بازار", "البازار", "جرس", "الجرس", "صفاره", "الصفاره", "سارينه", "السارينه", "buzzer:on", "buzzer:off", "buzzer:mute", "test_buzzer"]
+    fan_keys = ["fan", "exhaust", "مروحه", "المروحه", "شفاط", "الشفاط", "fan:on", "fan:off", "fan:auto", "test_fan"]
+    window_keys = ["window", "servo", "shutter", "شباك", "الشباك", "هوايه", "الهوايه", "سيرفو", "السيرفو", "window:open", "window:close", "window:auto", "test_servo"]
+    emerg_keys = ["emergency", "طواري", "الطواري", "emergency:on", "emergency:off"]
+
+    if isinstance(history, list):
+        for item in reversed(history[-6:]):
+            if not isinstance(item, dict):
+                continue
+            txt = _norm_ar(str(item.get("content") or ""))
+            if not txt:
+                continue
+            if _has_word(txt, buzzer_keys) or "buzzer:" in txt:
+                return "buzzer"
+            if _has_word(txt, fan_keys) or "fan:" in txt:
+                return "fan"
+            if _has_word(txt, window_keys) or "window:" in txt:
+                return "window"
+            if _has_word(txt, emerg_keys) or "emergency:" in txt:
+                return "emergency"
+
+    if isinstance(tel, dict):
+        if tel.get("buzzerOn"):
+            return "buzzer"
+        if tel.get("emergency"):
+            return "emergency"
+        if tel.get("fanOn"):
+            return "fan"
+        if tel.get("windowOpen"):
+            return "window"
+    return ""
+
+
+def _parse_single_clause(clause: str, tel: dict = None, history=None):
+    msg = clause.strip()
+    if not msg:
+        return []
+    actions = []
+
+    # Read-only help / command list request (safe even as a question)
+    help_words = [
+        "commands list", "list commands", "what commands", "what can you do", "help me", "help", "guide",
+        "ايه الاوامر", "قايمه الاوامر", "الاوامر المتاحه", "تقدر تعمل ايه", "بتعمل ايه", "مساعده", "اوامرك", "دليل الاوامر", "جايد",
+    ]
+    if _has_word(msg, help_words) and not _is_negated(msg):
+        actions.append("UI:HELP_COMMANDS")
+        return actions
+
+    # Read-only System Diagnostics & Security Audit
+    if _has_word(msg, ["system diagnostics", "diagnostics", "security audit", "security status", "تشخيص النظام", "فحص شامل للنظام", "حاله الامان", "حاله النظام", "تقرير الامان"]) and not _is_negated(msg):
+        actions.append("UI:DIAGNOSTICS")
+
+    # Charts/reports are read-only and safe even in question form (e.g. "what is today's report?", "طلع لي تقرير")
+    chart_words = [
+        "chart", "graph", "stats", "statistics", "history", "report", "summary", "percentage", "percentages", "analytics",
+        "رسم", "رسم بياني", "احصاييات", "احصايات", "تقرير", "تقارير", "ملخص", "سجل", "نسب", "نسبه", "النسب", "تحليل",
+    ]
+    if _has_word(msg, chart_words) and not _is_negated(msg):
+        actions.append("SHOW_CHART")
+        if _has_word(msg, ["weekly", "week", "7 days", "الاسبوع", "اسبوعي", "الاسبوعي", "اسبوع"]):
+            actions.append("UI:REPORT_WEEK")
+        elif _has_word(msg, ["monthly", "month", "30 days", "الشهر", "شهري", "الشهري", "شهر"]):
+            actions.append("UI:REPORT_MONTH")
+        elif _has_word(msg, ["detailed", "full report", "report", "تقرير", "مفصل", "شامل", "كامل", "طلعلي", "طلع لي"]):
+            actions.append("UI:REPORT_DETAILED")
+
+    # Never trigger hardware actuation on informational questions or negated clauses (fixes C-05!)
+    if _is_question(msg) or _is_negated(msg):
+        return actions
+
+    off_words = [
+        "off", "stop", "clear", "cancel", "close", "shut", "disable", "deactivate", "mute", "silence", "quiet", "kill",
+        "افصل", "فصل", "تفصل", "اطفي", "طفي", "تطفي", "مطفي", "مطفيه",
+        "وقف", "توقف", "ايقاف", "اقفل", "قفل", "تقفل", "مقفول", "مقفوله",
+        "سكر", "تسكر", "اغلق", "تغلق", "الغ", "الغي", "تلغي", "الغاء",
+        "اسكت", "سكت", "تسكت", "اكتم", "كتم", "تكتم", "هادي", "بطل",
+        "اقفله", "اقفلها", "اطفيه", "اطفيها", "طفيه", "طفيها", "وقفه", "وقفها",
+        "افصله", "افصلها", "سكته", "سكتها", "اكتمه", "اكتمها", "سكره",
+    ]
+    on_words = [
+        "on", "start", "open", "run", "enable", "ring", "sound", "activate", "trigger", "turn on", "switch on",
+        "شغل", "تشغل", "شغال", "شغاله", "افتح", "تفتح", "مفتوح", "مفتوحه",
+        "دور", "تدور", "اضرب", "تضرب", "صفر", "تصفر", "فعل", "تفعل",
+        "شغله", "شغلها", "افتحه", "افتحها", "دوره", "دورها", "فعله", "فعلها",
+    ]
+    auto_words = ["auto", "automatic", "اوتو", "تلقايي", "اوتوماتيك", "اتوماتيك"]
+    test_words = ["test", "check", "تست", "اختبر", "اختبرلي", "اختبر لي", "اختبار", "جرب", "جربلي", "جرب لي", "تجربه", "تجريب", "فحص", "افحص"]
+
+    # --- Safe Client-Side UI / Utility Commands ---
+    if _has_word(msg, ["export csv", "download csv", "download history", "export history", "صدر csv", "تصدير csv", "حمل السجل", "نزل السجل", "تصدير السجل"]):
+        actions.append("UI:EXPORT_CSV")
+    if _has_word(msg, ["print report", "printable report", "اطبع التقرير", "طباعه التقرير", "تقرير للطباعه"]):
+        actions.append("UI:PRINT_REPORT")
+    if _has_word(msg, ["open logs", "open history", "show logs", "افتح السجل", "افتح السجلات", "وريني السجل", "صفحه السجل"]):
+        actions.append("UI:OPEN_LOGS")
+    if _has_word(msg, ["open hub", "open controls", "open hardware", "افتح لوحه التحكم", "افتح الهاردوير", "صفحه التحكم"]):
+        actions.append("UI:OPEN_HUB")
+    if _has_word(msg, ["test phone alert", "test mobile alert", "test push", "send test notification", "جرب تنبيه الموبايل", "اختبر اشعارات الموبايل", "ابعت اشعار تجريبي", "تست اشعار"]):
+        actions.append("UI:TEST_PHONE_ALERT")
+    if _has_word(msg, ["speak arabic", "arabic voice", "اتكلم عربي", "خلي الصوت عربي", "حول عربي"]):
+        actions.append("UI:LANG_AR")
+    elif _has_word(msg, ["speak english", "english voice", "اتكلم انجليزي", "خلي الصوت انجليزي", "حول انجليزي"]):
+        actions.append("UI:LANG_EN")
+    if _has_word(msg, ["new chat", "clear chat", "محادثه جديده", "امسح الشات", "ابدا محادثه جديده"]):
+        actions.append("UI:NEW_CHAT")
+    if _has_word(msg, ["mute browser", "browser sound off", "اقفل صوت الموقع", "اقفل صوت المتصفح"]):
+        actions.append("UI:WEB_BEEP_OFF")
+    elif _has_word(msg, ["unmute browser", "browser sound on", "شغل صوت الموقع", "شغل صوت المتصفح"]):
+        actions.append("UI:WEB_BEEP_ON")
+
+    # --- Reset & Acknowledge ---
+    if _has_word(msg, [
+        "reset", "restart", "back to normal", "normalize", "stop simulation", "end demo",
+        "ريست", "اعاده ضبط", "رجع النظام", "رجع كل حاجه طبيعي", "رجع الوضع طبيعي",
+        "وقف الاختبار", "اقفل التست", "وقف المحاكاه", "اقفل المحاكاه", "الغي الانذار", "الغي الانزار", "الغاء الانذار", "الغاء الطواري",
+    ]):
+        actions.append("RESET")
+
+    if _has_word(msg, ["acknowledge", "ack alarm", "ack", "i saw the alarm", "اكد الانذار", "تاكيد الانذار", "شوفت الانذار", "استلمت الانذار", "تمت المراجعه"]):
+        actions.append("ACK_ALARM")
+
+    # --- Demo Simulation (supports "اعمل لي دلوقتي محاكاة للسيستم", "simulate the system", etc.) ---
+    if _has_word(msg, ["simulate", "simulation", "gas leak test", "fake leak", "demo leak", "محاكاه", "المحاكاه", "تست غاز", "تجربه غاز", "جرب تسريب", "نظام التست", "اختبار السيستم", "اختبار النظام"]):
+        if _has_word(msg, off_words):
+            actions.append("RESET")
+        else:
+            actions.append("SIM_GAS_LEAK")
+
+    # --- Compound Macros & Everyday Implicit Life Situations ---
+    if _has_word(msg, [
+        "ventilate", "air out", "vent everything", "full ventilation", "stuffy", "smoky", "smells like gas",
+        "too hot", "very hot", "so hot", "need fresh air", "hard to breathe", "suffocating", "bad smell", "weird smell",
+        "هوي البيت", "هوي الشقه", "هوي المكان", "هوي الاوضه", "تهويه كامله", "افتح التهويه", "شغل التهويه الكامله",
+        "الجو خانق", "مخنوق", "البيت مكتوم", "الدنيا مكتومه", "مكتوم", "حران", "الدنيا حر", "الجو حر", "حر اوي", "حر جدا",
+        "في ريحه غاز", "ريحه غاز", "ريحه دخان", "الدخان كتير", "ريحه وحشه", "ريحه غريبه", "عايز هوا", "محتاج هوا",
+    ]):
+        actions.extend(["FAN:ON", "WINDOW:OPEN"])
+    if _has_word(msg, [
+        "too cold", "freezing", "chilly", "cold draft", "drafty",
+        "الجو ساقع", "سقعان", "بردان", "الدنيا برد", "الجو برد", "في تيار هوا", "الهوا ساقع",
+    ]):
+        actions.extend(["WINDOW:CLOSE", "FAN:OFF"])
+    if _has_word(msg, ["close everything", "turn everything off", "shut everything", "stop everything", "power off all", "اقفل كل حاجه", "اطفي كل حاجه", "طفي كل حاجه", "وقف كل حاجه", "افصل كل حاجه", "قفل كله", "اطفي كله"]):
+        actions.extend(["FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"])
+    if _has_word(msg, ["all auto", "everything auto", "auto everything", "خلي كل حاجه اوتو", "خلي كله اوتو", "خلي كله تلقايي", "رجع كله اوتو", "كل حاجه تلقايي"]):
+        actions.extend(["FAN:AUTO", "WINDOW:AUTO"])
+    if _has_word(msg, [
+        "quiet mode", "silence everything", "silence all", "too loud", "annoying sound", "stop beeping", "my ears", "headache",
+        "وضع الصمت", "اسكت خالص", "اكتم الصوت خالص", "صدعني", "صدعت", "الصوت مزعج", "الصوت عالي", "دوشه", "في دوشه", "بطل زن",
+    ]):
+        actions.extend(["BUZZER:OFF", "BUZZER:MUTE"])
+
+    # --- Emergency / Alarm (requires explicit action verb; never bare "danger" or "fire") ---
+    if _has_word(msg, ["emergency", "evacuate", "lockdown", "طواري", "الطواري", "الانذار", "الانزار"]):
+        if _has_word(msg, off_words):
+            actions.append("EMERGENCY:OFF")
+        elif _has_word(msg, on_words) or _has_word(msg, ["evacuate", "lockdown", "اعلان طواري", "حاله طواري"]):
+            actions.append("EMERGENCY:ON")
+
+    # --- Sensitivity Profiles / Everyday Life Presets ---
+    if _has_word(msg, ["max security", "maximum protection", "ultra safe", "اقصي حمايه", "اعلي امان", "حمايه قصوي", "ارفع الامان لاقصي حد"]):
+        actions.extend(["THRESH:900", "FAN:AUTO", "WINDOW:AUTO"])
+    elif _has_word(msg, ["sleep mode", "night mode", "high sensitivity", "going to sleep", "goodnight", "bedtime", "وضع النوم", "وضع الليل", "حساسيه عاليه", "رايح انام", "هنام", "تصبح علي خير"]):
+        actions.extend(["THRESH:1100", "FAN:AUTO", "WINDOW:AUTO"])
+    elif _has_word(msg, ["kitchen mode", "cooking mode", "low sensitivity", "starting to cook", "i am cooking", "وضع المطبخ", "وضع الطبخ", "حساسيه منخفضه", "هطبخ", "بطبخ", "داخل المطبخ"]):
+        actions.extend(["THRESH:1650", "FAN:AUTO"])
+    elif _has_word(msg, ["away mode", "vacation mode", "travel mode", "leaving home", "going out", "وضع خارج البيت", "وضع السفر", "خارج المنزل", "خارج من البيت", "مسافر", "نازل مشوار"]):
+        actions.extend(["THRESH:1250", "FAN:AUTO", "WINDOW:AUTO"])
+    elif _has_word(msg, ["normal mode", "default mode", "balanced mode", "back home", "i am home", "الوضع العادي", "وضع عادي", "وضع افتراضي", "رجعت البيت", "وصلت البيت"]):
+        actions.extend(["THRESH:1500", "FAN:AUTO", "WINDOW:AUTO"])
+
+    # --- Full Hardware Diagnostics Test ---
+    if _has_word(msg, ["full test", "hardware test", "full check", "test all", "self test", "اختبار كامل", "تست كامل", "جرب كل حاجه", "افحص كل حاجه", "افحص كل الاجهزه", "اختبر كل الاجهزه"]):
+        actions.append("HARDWARE_TEST")
+
+    # --- Relay Polarity ---
+    if _has_word(msg, ["relay low", "active low", "ريلاي لو", "الريلاي لو"]):
+        actions.append("RELAY:LOW")
+    elif _has_word(msg, ["relay high", "active high", "ريلاي هاي", "الريلاي هاي"]):
+        actions.append("RELAY:HIGH")
+    elif _has_word(msg, ["flip relay", "relay polarity", "invert relay", "اقلب الريلاي", "اعكس الريلاي", "عكس الريلاي", "قلب الريلاي"]):
+        actions.append("RELAY:FLIP")
+
+    # --- Window / Servo Shutter ---
+    matched_device = False
+    if _has_word(msg, ["window", "servo", "shutter", "شباك", "الشباك", "نافذه", "النافذه", "هوايه", "الهوايه", "سيرفو", "السيرفو", "شاتر", "الشاتر"]):
+        matched_device = True
+        if _has_word(msg, test_words):
+            actions.append("TEST_SERVO")
+        elif _has_word(msg, ["close", "shut", "off", "اقفل", "قفل", "تقفل", "سكر", "تسكر", "اغلق", "تغلق", "مقفول", "مقفوله", "اقفله", "سكره"]):
+            actions.append("WINDOW:CLOSE")
+        elif _has_word(msg, auto_words):
+            actions.append("WINDOW:AUTO")
+        elif _has_word(msg, on_words):
+            actions.append("WINDOW:OPEN")
+
+    # --- Buzzer / Siren / Alarm System Test ---
+    buzzer_nouns = [
+        "buzzer", "siren", "beeper", "horn", "alarm sound", "alarm system",
+        "بازر", "البازر", "بزر", "البزر", "بازار", "البازار", "بزار", "البزار",
+        "جرس", "الجرس", "صفاره", "الصفاره", "سارينه", "السارينه", "سرينه", "السرينه",
+        "الصوت", "صوت الانذار", "صوت البزر", "صوت البازر",
+        "نظام الانذار", "نظام الانزار", "جهاز الانذار", "جهاز الانزار",
+    ]
+    mute_only_words = ["mute", "silence", "quiet", "اسكت", "سكت", "تسكت", "اكتم", "كتم", "تكتم", "سكته", "اكتمه"]
+    if _has_word(msg, buzzer_nouns):
+        matched_device = True
+        if _has_word(msg, test_words):
+            actions.append("TEST_BUZZER")
+        elif _has_word(msg, mute_only_words):
+            actions.append("BUZZER:MUTE")
+        elif _has_word(msg, off_words):
+            actions.append("BUZZER:OFF")
+        elif _has_word(msg, on_words):
+            actions.append("BUZZER:ON")
+    elif _has_word(msg, mute_only_words):
+        matched_device = True
+        actions.append("BUZZER:MUTE")
+
+    # --- Exhaust Fan ---
+    if _has_word(msg, ["fan", "exhaust", "extractor", "مروحه", "المروحه", "شفاط", "الشفاط", "تهويه", "التهويه", "فان", "نظام المروحه"]):
+        matched_device = True
+        if _has_word(msg, test_words):
+            actions.append("TEST_FAN")
+        elif _has_word(msg, off_words):
+            actions.append("FAN:OFF")
+        elif _has_word(msg, auto_words):
+            actions.append("FAN:AUTO")
+        elif _has_word(msg, on_words):
+            actions.append("FAN:ON")
+
+    # --- Calibration ---
+    if _has_word(msg, ["calibrate", "calibration", "عاير", "تعاير", "معايره", "صفر السنسور", "صفر الحساس"]):
+        actions.append("CALIBRATE")
+
+    # --- Threshold (Direct Value OR Relative Increase/Decrease) ---
+    if _has_word(msg, ["threshold", "limit", "sensitivity", "حد الغاز", "حد الانذار", "حد الانزار", "مستوي الانذار", "الحد"]):
+        curr_th = int((tel or {}).get("thresh") or metrics.DEFAULT_THRESH_ON)
+        inc_words = ["raise", "increase", "higher", "up", "add", "زود", "ارفع", "علي", "اكثر", "اكتر"]
+        dec_words = ["lower", "decrease", "reduce", "down", "less", "قلل", "نزل", "وطي", "اخفض"]
+        match_num = re.search(r"\b(\d{2,4})\b", msg)
+        if _has_word(msg, inc_words):
+            delta = int(match_num.group(1)) if match_num else 150
+            val = max(metrics.MIN_THRESH_ADC, min(metrics.MAX_THRESH_ADC, curr_th + delta))
+            actions.append(f"THRESH:{val}")
+        elif _has_word(msg, dec_words):
+            delta = int(match_num.group(1)) if match_num else 150
+            val = max(metrics.MIN_THRESH_ADC, min(metrics.MAX_THRESH_ADC, curr_th - delta))
+            actions.append(f"THRESH:{val}")
+        elif match_num and len(match_num.group(1)) >= 3:
+            val = max(metrics.MIN_THRESH_ADC, min(metrics.MAX_THRESH_ADC, int(match_num.group(1))))
+            actions.append(f"THRESH:{val}")
+
+    # --- Contextual Pronoun Follow-Up Resolution (e.g. "اقفله", "اطفيه", "شغلها", "turn it off") ---
+    if not matched_device and not actions:
+        pronoun_off = ["turn it off", "shut it off", "switch it off", "stop it", "close it", "mute it", "اقفله", "اقفلها", "اطفيه", "اطفيها", "طفيه", "طفيها", "وقفه", "وقفها", "افصله", "افصلها", "سكته", "سكتها", "اكتمه", "اكتمها", "سكره"]
+        pronoun_on = ["turn it on", "switch it on", "start it", "open it", "شغله", "شغلها", "افتحه", "افتحها", "دوره", "دورها"]
+        pronoun_auto = ["set it to auto", "make it auto", "خليه اوتو", "خليها اوتو", "خليه تلقايي", "خليها تلقايي"]
+        is_fem = _has_word(msg, ["اقفلها", "اطفيها", "طفيها", "وقفها", "افصلها", "شغلها", "دورها", "خليها اوتو", "خليها تلقايي"])
+
+        if _has_word(msg, pronoun_off):
+            dev = _detect_recent_device(history, tel)
+            if not dev and is_fem:
+                dev = "fan"
+            if dev == "buzzer":
+                actions.append("BUZZER:OFF")
+            elif dev == "fan":
+                actions.append("FAN:OFF")
+            elif dev == "window":
+                actions.append("WINDOW:CLOSE")
+            elif dev == "emergency":
+                actions.append("EMERGENCY:OFF")
+        elif _has_word(msg, pronoun_on):
+            dev = _detect_recent_device(history, tel)
+            if not dev and _has_word(msg, ["open it", "افتحه", "افتحها"]):
+                dev = "window"
+            elif not dev and is_fem:
+                dev = "fan"
+            if dev == "buzzer":
+                actions.append("BUZZER:ON")
+            elif dev == "fan":
+                actions.append("FAN:ON")
+            elif dev == "window":
+                actions.append("WINDOW:OPEN")
+            elif dev == "emergency":
+                actions.append("EMERGENCY:ON")
+        elif _has_word(msg, pronoun_auto):
+            dev = _detect_recent_device(history, tel) or ("fan" if is_fem else "")
+            if dev == "fan":
+                actions.append("FAN:AUTO")
+            elif dev == "window":
+                actions.append("WINDOW:AUTO")
+
+    return actions
+
+
+def infer_actions_from_text(user_msg: str, tel: dict = None, history=None):
+    msg = _norm_ar(user_msg)
+    clauses = re.split(
+        r"(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|تقفل|سكر|تسكر|وقف|توقف|خلي|اعمل|هات|جيب|وريني|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))",
+        msg,
+    )
+    actions = []
+    for c in clauses:
+        actions.extend(_parse_single_clause(c, tel=tel, history=history))
+    return list(dict.fromkeys(actions))
+
+
+def _format_commands_help(ar: bool) -> str:
+    if ar:
+        return (
+            "الأوامر اللي أقدر أنفذها فوراً على نظام HomeSaver AI: "
+            "١) البزر والإنذار: شغل البزر، اقفل البزر، اسكت البزر، جرب البزر، أكد الإنذار، شغل الطوارئ، اقفل الطوارئ، ريست. "
+            "٢) المروحة والشباك: شغل/اقفل/خلي المروحة أوتو، افتح/اقفل/خلي الشباك أوتو، هوي البيت (مروحة + شباك)، اقفل كل حاجة، خلي كله أوتو. "
+            "٣) الحساسية والمعايرة: وضع النوم (1100)، وضع خارج البيت (1250)، الوضع العادي (1500)، وضع المطبخ (1650)، خلي حد الغاز 1400، زود أو قلل الحد، عايز معايرة. "
+            "٤) الفحص والريلاي: اختبار كامل للأجهزة، جرب تسريب غاز، اقلب الريلاي، ريلاي لو أو هاي. "
+            "٥) التقارير والواجهة: تقرير النهاردة بالرسم البياني، فحص الحساسات، حالة الجو والإضاءة، صدّر CSV، اطبع التقرير، جرب تنبيه الموبايل."
+        )
+    return (
+        "Commands I can execute on HomeSaver AI: "
+        "1) Buzzer & Alarm: turn on/off/mute/test buzzer, acknowledge alarm, emergency on/off, reset. "
+        "2) Fan & Window: fan on/off/auto, window open/close/auto, ventilate house, close everything, all auto. "
+        "3) Thresholds & Presets: sleep mode (1100), away mode (1250), normal mode (1500), kitchen mode (1650), set threshold to 1400, raise/lower threshold, calibrate. "
+        "4) Diagnostics & Relay: hardware test, simulate gas leak, flip relay, relay low/high. "
+        "5) Reports & UI: today's report and chart, sensor health check, room climate, export CSV, print report, test phone alert."
+    )
+
+
+def _is_hardware_action(act: str) -> bool:
+    a = str(act or "").strip().upper()
+    if not a or a in ("SHOW_CHART", "SIM_GAS_LEAK", "ACK_ALARM") or a.startswith("UI:"):
+        return False
+    return True
+
+
+_AR_ACTION_LABELS = {
+    "BUZZER:ON": "تشغيل البزر",
+    "BUZZER:OFF": "إيقاف البزر",
+    "BUZZER:MUTE": "كتم البزر 30 ثانية",
+    "TEST_BUZZER": "اختبار البزر",
+    "FAN:ON": "تشغيل المروحة",
+    "FAN:OFF": "إيقاف المروحة",
+    "FAN:AUTO": "ضبط المروحة أوتو",
+    "TEST_FAN": "اختبار المروحة",
+    "WINDOW:OPEN": "فتح الشباك",
+    "WINDOW:CLOSE": "قفل الشباك",
+    "WINDOW:AUTO": "ضبط الشباك أوتو",
+    "TEST_SERVO": "اختبار الشباك",
+    "HARDWARE_TEST": "الاختبار الشامل للأجهزة",
+    "EMERGENCY:ON": "تفعيل وضع الطوارئ",
+    "EMERGENCY:OFF": "إيقاف وضع الطوارئ",
+    "ACK_ALARM": "تأكيد استلام الإنذار",
+    "CALIBRATE": "معايرة حساس الغاز",
+    "RESET": "إعادة ضبط النظام",
+    "RELAY:FLIP": "عكس قطبية الريلاي",
+    "RELAY:LOW": "ضبط الريلاي Active Low",
+    "RELAY:HIGH": "ضبط الريلاي Active High",
+    "UI:EXPORT_CSV": "تصدير السجل بصيغة CSV",
+    "UI:PRINT_REPORT": "فتح التقرير للطباعة",
+    "UI:OPEN_LOGS": "فتح صفحة السجلات",
+    "UI:OPEN_HUB": "فتح لوحة التحكم",
+    "UI:TEST_PHONE_ALERT": "إرسال تنبيه تجريبي للموبايل",
+}
+
+_EN_ACTION_LABELS = {
+    "BUZZER:ON": "turn on the buzzer",
+    "BUZZER:OFF": "turn off the buzzer",
+    "BUZZER:MUTE": "mute the buzzer",
+    "TEST_BUZZER": "test the buzzer",
+    "FAN:ON": "turn on the fan",
+    "FAN:OFF": "turn off the fan",
+    "FAN:AUTO": "set fan to AUTO",
+    "TEST_FAN": "test the fan",
+    "WINDOW:OPEN": "open the window",
+    "WINDOW:CLOSE": "close the window",
+    "WINDOW:AUTO": "set window to AUTO",
+    "TEST_SERVO": "test the window servo",
+    "HARDWARE_TEST": "run the full hardware test",
+    "EMERGENCY:ON": "activate emergency mode",
+    "EMERGENCY:OFF": "disable emergency mode",
+    "CALIBRATE": "calibrate the gas sensor",
+    "RESET": "reset the system",
+    "RELAY:FLIP": "flip relay polarity",
+    "RELAY:LOW": "set relay Active-LOW",
+    "RELAY:HIGH": "set relay Active-HIGH",
+}
+
+
+def _format_action_list(act_list: list, ar: bool) -> str:
+    if ar:
+        pretty = [_AR_ACTION_LABELS.get(a, f"ضبط حد الغاز على {a.split(':')[1]} ADC" if a.startswith("THRESH:") else a) for a in act_list]
+        return " و".join(pretty)
+    pretty = [_EN_ACTION_LABELS.get(a, f"set gas threshold to {a.split(':')[1]} ADC" if a.startswith("THRESH:") else a) for a in act_list]
+    return ", ".join(pretty)
+
+
+def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = None, offline_blocked: list = None) -> str:
+    ar = _is_arabic(user_msg)
+    msg = _norm_ar(user_msg)
+    tel = metrics.coerce_telemetry(raw_tel or {})
+    connected = bool(tel.get("connected", False))
+    gas = tel.get("gas", 0)
+    gas_index = tel.get("gasIndex", 0)
+    ppm = tel.get("ppm", 0)
+    lel = tel.get("lel", 0.0)
+    th_on = tel.get("thresh", 1500)
+    gas_pct = round(min(100.0, (gas / max(1, th_on)) * 100.0), 1)
+    fan_mode = tel.get("fanMode", "AUTO")
+    fan_on = tel.get("fanOn", False)
+    win_open = tel.get("windowOpen", False)
+    win_mode = tel.get("windowMode", "AUTO")
+    buzzer_on = tel.get("buzzerOn", False)
+    alarm = tel.get("alarm", False)
+    heat_alert = tel.get("heatAlert", False)
+    temp_c = tel.get("tempC", 0.0)
+    humidity = tel.get("humidity", 0)
+    dht_ok = tel.get("dhtOk", False)
+    light_pct = tel.get("lightPct", 0)
+    light_state = tel.get("lightState", "Dark")
+    gas_health = tel.get("gasHealth", "OK")
+    dht_health = tel.get("dhtHealth", "DISCONNECTED")
+    ldr_health = tel.get("ldrHealth", "OK")
+    score = tel.get("safetyScore", 0)
+    rate = float(tel.get("slope", 0.0))
+    stats = (raw_tel or {}).get("todayStats") or HISTORY_STORE.today_stats()
+
+    if "UI:HELP_COMMANDS" in actions:
+        return _format_commands_help(ar)
+
+    if offline_blocked:
+        req_txt = _format_action_list(offline_blocked, ar)
+        return (
+            f"الـ ESP32 غير متصل حالياً، فمش هقدر أنفذ ({req_txt}). وصّل الـ ESP32 بالبلوتوث أو الـ USB من صفحة Settings & Hub (أو فعّل Demo Sim لو عاوز تجرب)."
+            if ar else
+            f"Your ESP32 is not connected right now, so I can't {req_txt}. Connect your ESP32 via Bluetooth or USB in Settings & Hub (or enable Demo Sim to test)."
+        )
+
+    if blocked:
+        b_txt = ", ".join(blocked)
+        extra_mute = (
+            " تم كتم البزر مؤقتاً 30 ثانية للحفاظ على الأمان." if "BUZZER:MUTE" in actions else ""
+        ) if ar else (
+            " Buzzer muted safely for 30s in the meantime." if "BUZZER:MUTE" in actions else ""
+        )
+        return (
+            f"تم حجب الأوامر ({b_txt}) لأن هناك إنذاراً نشطاً حالياً.{extra_mute} اضغط زر التأكيد بالأسفل إذا كنت متأكداً أن المكان آمن."
+            if ar else
+            f"Safety interlock blocked ({b_txt}) while an alarm is active.{extra_mute} Tap Confirm below if the area is verified safe."
+        )
+
+    if "SIM_GAS_LEAK" in actions:
+        return (
+            "تم تشغيل محاكاة تسريب الغاز التجريبية (TEST MODE) على لوحة التحكم فقط دون إرسال إنذار حقيقي."
+            if ar else
+            "Demo gas leak simulation (TEST MODE) started locally on the dashboard without triggering real alarm alerts."
+        )
+
+    if "SHOW_CHART" in actions:
+        cnt = stats.get("count", 0)
+        avg = stats.get("avg", 0)
+        pk = stats.get("peak", 0)
+        pk_time = stats.get("peakTime") or "--"
+        alarms = stats.get("alarms", 0)
+        if cnt == 0:
+            return (
+                f"لم يتم تسجيل قراءات غاز اليوم بعد. الحالة الحالية: درجة الأمان {score}%، الغاز {gas} ADC ({gas_pct}% من حد الإنذار). الرسم البياني جاهز بالأسفل."
+                if ar else
+                f"No gas readings recorded today yet. Current safety score is {score}%, gas {gas} ADC ({gas_pct}% of threshold). Chart is ready below."
+            )
+        return (
+            f"ملخص اليوم: {cnt} قراءة بمتوسط {avg} ADC، وأعلى قمة {pk} ADC الساعة {pk_time} مع {alarms} إنذار. "
+            f"درجة الأمان الآن {score}%، الغاز {gas} ADC ({gas_pct}% من الحد، {lel}% LEL)، الإضاءة {light_pct}%. إليك الرسم البياني بالأسفل."
+            if ar else
+            f"Today's summary: {cnt} readings, average {avg} ADC, peak {pk} ADC at {pk_time}, {alarms} alarms. "
+            f"Live safety score {score}%, gas {gas} ADC ({gas_pct}% of threshold, {lel}% LEL), light {light_pct}%."
+        )
+
+    exec_actions = [a for a in actions if a != "SHOW_CHART"]
+    if exec_actions:
+        if ar:
+            return f"تم تنفيذ: {_format_action_list(exec_actions, True)} بنجاح. درجة الأمان الآن {score}% والغاز {gas} ADC."
+        return (
+            f"Done! Executed {', '.join(exec_actions)}. "
+            f"Safety score {score}%, gas {gas} ADC ({gas_pct}% of threshold)."
+        )
+
+    if _has_word(msg, [
+        "weather", "forecast", "wind", "pressure", "barometer", "aqi", "air quality", "pm25", "pm2.5",
+        "outside", "outdoor", "morning", "briefing", "rain", "sunny", "cloudy", "weekly",
+        "what should i wear", "wear", "umbrella", "jacket", "go out", "going out",
+        "الطقس", "طقس", "الجو", "الرياح", "رياح", "الهواء", "هواء", "الضغط", "ضغط", "جوده الهواء",
+        "برا", "بره", "النهارده عامل ايه", "صباح", "مساء", "ازيك", "عامل ايه", "اخبار البيت", "مطر", "مشمس", "غائم", "عاصف", "الاسبوع",
+        "البس ايه", "البس تقيل", "البس خفيف", "شمسيه", "جاكيت", "مناسب اخرج", "انزل ولا"
+    ]):
+        wx = fetch_live_weather()
+        greet = build_daily_greeting(wx, tel)
+        if wx.get("available"):
+            wants_outfit = _has_word(msg, ["wear", "umbrella", "jacket", "go out", "going out", "البس", "شمسيه", "جاكيت", "اخرج", "انزل"])
+            if wants_outfit:
+                t_now = float(wx.get("tempC") or 22.0)
+                today_d = (wx.get("weekly") or [{}])[0]
+                rain_p = int(today_d.get("precipProb") or 0)
+                wind_k = float(wx.get("windKmh") or 0)
+                if ar:
+                    cloth = "ملابس شتوية تقيلة وجاكيت" if t_now < 16 else ("جاكيت خفيف أو كم طويل" if t_now < 22 else "ملابس قطنية خفيفة")
+                    rain_tip = f" وخد معاك شمسية (فرصة مطر {rain_p}%)." if rain_p >= 35 else " ومفيش داعي لشمسية."
+                    wind_tip = " الرياح نشطة شوية النهاردة." if wind_k >= 25 else ""
+                    return f"الجو دلوقتي {round(t_now)}°C ({wx['conditionAr']}). أنصحك تلبس {cloth}{rain_tip}{wind_tip}"
+                cloth = "a warm jacket and layers" if t_now < 16 else ("a light jacket or long sleeves" if t_now < 22 else "light breathable clothes")
+                rain_tip = f" Bring an umbrella ({rain_p}% rain chance)." if rain_p >= 35 else " No umbrella needed."
+                wind_tip = " It is breezy outside." if wind_k >= 25 else ""
+                return f"It's currently {round(t_now)}°C ({wx['conditionEn']}). Wear {cloth}.{rain_tip}{wind_tip}"
+            wants_week = _has_word(msg, ["week", "weekly", "7 day", "الاسبوع", "اسبوع", "الايام الجايه", "توقعات"])
+            weekly = wx.get("weekly") or []
+            if wants_week and weekly:
+                if ar:
+                    days_txt = "، ".join(f"{d['dayAr']}: {d['conditionAr']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:7])
+                    return f"توقعات الطقس للأسبوع ({wx['city']}): {days_txt}."
+                days_txt = ", ".join(f"{d['dayEn']}: {d['conditionEn']} ({int(round(d['tempMaxC']))}°/{int(round(d['tempMinC']))}°)" for d in weekly[:7])
+                return f"7-day weather forecast ({wx['city']}): {days_txt}."
+            if ar:
+                indoor = f" وحرارة الغرفة {temp_c}°C ورطوبة {humidity}%." if (connected and dht_ok) else ""
+                return f"{greet['titleAr']} {greet['shortAr']}{indoor}"
+            indoor = f" Indoor room is {temp_c} C ({humidity}% RH)." if (connected and dht_ok) else ""
+            return f"{greet['titleEn']} {greet['shortEn']}{indoor}"
+        if ar:
+            return f"{greet['titleAr']} تعذر تحديث بيانات الطقس الخارجية حالياً. {greet['shortAr']}"
+        return f"{greet['titleEn']} Outdoor weather is temporarily unavailable. {greet['shortEn']}"
+
+    if not connected:
+        return (
+            "الـ ESP32 غير متصل حالياً. وصّله بالـ USB أو البلوتوث لبدء قراءة الغاز والحرارة والإضاءة."
+            if ar else
+            "Your ESP32 is currently disconnected. Connect via USB or BLE to stream live telemetry."
+        )
+
+    if _has_word(msg, ["disconnect", "wiring", "fault", "health", "sensor", "broken", "check", "سنسور", "حساس", "توصيل", "عطل", "فحص"]):
+        issues = []
+        if gas_health != "OK":
+            issues.append(f"حساس الغاز P34 ({gas_health})" if ar else f"Gas sensor P34 ({gas_health})")
+        if dht_health != "OK":
+            issues.append(f"حساس الحرارة DHT11 ({dht_health})" if ar else f"DHT11 P14 ({dht_health})")
+        if ldr_health != "OK":
+            issues.append(f"حساس الإضاءة LDR ({ldr_health})" if ar else f"LDR P35 ({ldr_health})")
+        if not issues:
+            return (
+                f"كل الحساسات سليمة: الغاز {gas} ADC (مؤشر نسبي {gas_index})، الحرارة {temp_c}°C والرطوبة {humidity}%، الإضاءة {light_pct}%."
+                if ar else
+                f"All sensors healthy: Gas {gas} ADC (Relative Index {gas_index}), DHT11 {temp_c} C / {humidity}% RH, LDR {light_pct}% ({light_state})."
+            )
+        return ("نتيجة الفحص: " if ar else "Hardware diagnostics: ") + "; ".join(issues) + "."
+
+    if _has_word(msg, ["temp", "heat", "hot", "warm", "humid", "climate", "dht", "حراره", "الحراره", "الجو", "رطوبه", "الرطوبه"]):
+        if not dht_ok:
+            return (
+                "حساس الحرارة DHT11 على GPIO 14 لا يستجيب حالياً، راجع التوصيلات."
+                if ar else
+                "DHT11 on GPIO 14 is not responding. Please check wiring."
+            )
+        note = (" تحذير ارتفاع حرارة نشط!" if heat_alert else " في المعدل الطبيعي.") if ar else (" High-temperature warning active!" if heat_alert else " Within normal range.")
+        return (
+            f"درجة الحرارة {temp_c}°C والرطوبة {humidity}%.{note}"
+            if ar else
+            f"Room temperature is {temp_c} C with {humidity}% humidity.{note}"
+        )
+
+    if _has_word(msg, ["light", "bright", "dark", "dim", "ldr", "اضاءه", "الاضاءه", "نور", "النور", "ضلمه"]):
+        return (
+            f"نسبة الإضاءة الآن {light_pct}% ({light_state}) وحالة حساس الإضاءة {ldr_health}."
+            if ar else
+            f"Ambient light is {light_pct}% ({light_state}), LDR status: {ldr_health}."
+        )
+
+    if ar:
+        st_ar = "تحذير ارتفاع حرارة" if (heat_alert and gas < th_on) else ("إنذار تسريب غاز" if alarm else "آمن")
+        clim_ar = f"الحرارة {temp_c}°C والرطوبة {humidity}%" if dht_ok else "حساس الحرارة غير متصل"
+        return (
+            f"الحالة الآن: {st_ar} (درجة الأمان {score}%). الغاز {gas} ADC ({gas_pct}% من حد الإنذار / تقدير ~{ppm} ppm / {lel}% LEL)، {clim_ar}، الإضاءة {light_pct}%. "
+            f"المروحة {'شغالة' if fan_on else 'مطفية'} ({fan_mode})، الشباك {'مفتوح' if win_open else 'مقفول'}، والبازر {'شغال' if buzzer_on else 'هادي'}."
+        )
+
+    status = "high-temperature warning" if (heat_alert and gas < th_on) else ("active gas alarm" if alarm else ("slightly elevated" if gas > th_on * 0.75 else "safe"))
+    env_str = f" Temp {temp_c} C ({humidity}% RH), light {light_pct}% ({light_state})." if dht_ok else f" Light {light_pct}% ({light_state}); DHT11 disconnected."
+    return (
+        f"Current status is {status}: Gas {gas} ADC ({gas_pct}% of threshold, ~{ppm} ppm est., Safety Score {score}%, trend {rate:+.1f} ADC/s).{env_str} "
+        f"Fan is {'ON' if fan_on else 'OFF'} ({fan_mode}), window is {'OPEN' if win_open else 'CLOSED'} ({win_mode}), buzzer is {'ON' if buzzer_on else 'OFF'}."
+    )
+
+
+# -------- HTTP & WEBSOCKET HANDLER --------
+class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {
+        **http.server.SimpleHTTPRequestHandler.extensions_map,
+        ".bin": "application/octet-stream",
+        ".json": "application/json; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+    }
+
+    def log_message(self, format_str, *args):
+        logger.debug("%s - %s", self.address_string(), format_str % args)
+
+    def _is_loopback(self) -> bool:
+        ip = (self.client_address[0] or "").strip()
+        return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _origin_allowed(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        parsed_origin = urllib.parse.urlparse(origin)
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        origin_host = (parsed_origin.netloc or "").strip().lower()
+        if not origin_host:
+            return False
+        if origin_host == host_hdr:
+            return True
+        # Allow localhost / 127.0.0.1 equivalence on the same port
+        o_name = (parsed_origin.hostname or "").lower()
+        h_name = host_hdr.split(":")[0]
+        if o_name in ("localhost", "127.0.0.1") and h_name in ("localhost", "127.0.0.1"):
+            return True
+        return False
+
+    def _authorized(self) -> bool:
+        supplied = (self.headers.get("X-HomeSaver-Token") or "").strip()
+        if not supplied:
+            return False
+        return hmac.compare_digest(supplied, API_TOKEN)
+
+    def _consume_ws_ticket(self, ticket: str) -> bool:
+        if not ticket:
+            return False
+        now = time.time()
+        with SYNC_LOCK:
+            # Prune expired tickets
+            expired = [k for k, exp in WS_TICKETS.items() if exp < now]
+            for k in expired:
+                del WS_TICKETS[k]
+            exp = WS_TICKETS.pop(ticket, None)
+            return exp is not None and exp >= now
+
+    def end_headers(self):
+        parsed_path = urllib.parse.urlparse(self.path).path
+        if parsed_path.startswith("/api/") or parsed_path == "/ws":
+            self.send_header("Cache-Control", "no-store")
+        else:
+            self.send_header("Cache-Control", "public, max-age=300, must-revalidate")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            "script-src 'self' https://unpkg.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; "
+            "media-src 'self' blob: data:; "
+            "connect-src 'self' ws: wss: https://unpkg.com; "
+            "worker-src 'self'; "
+            "frame-ancestors 'none';",
+        )
+        if parsed_path.startswith("/firmware/"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
+    def _send_json(self, payload, status: int = 200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        """Safe Content-Length & JSON body parser (fixes H-04)."""
+        raw_cl = self.headers.get("Content-Length")
+        if raw_cl is None or raw_cl == "":
+            length = 0
+        else:
+            try:
+                length = int(raw_cl.strip())
+            except ValueError:
+                self._send_json({"error": "Invalid Content-Length"}, status=400)
+                return None
+        if length < 0:
+            self._send_json({"error": "Negative Content-Length"}, status=400)
+            return None
+        if length > MAX_BODY_BYTES:
+            self._send_json({"error": "Payload Too Large"}, status=413)
+            return None
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8", errors="strict") or "{}")
+        except Exception:
+            self._send_json({"error": "Invalid JSON"}, status=400)
+            return None
+        if not isinstance(data, dict):
+            self._send_json({"error": "JSON body must be an object"}, status=400)
+            return None
+        return data
+
+    def _serve_public_static(self, path: str):
+        if path not in PUBLIC_PATHS:
+            self.send_error(404, "Not Found")
+            return
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        full_path = os.path.realpath(os.path.join(BASE_DIR, rel))
+        if not full_path.startswith(os.path.realpath(BASE_DIR)) or not os.path.isfile(full_path):
+            self.send_error(404, "Not Found")
+            return
+        try:
+            st = os.stat(full_path)
+            etag = f'W/"{int(st.st_mtime)}-{st.st_size}"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.end_headers()
+                return
+            with open(full_path, "rb") as f:
+                data = f.read()
+            ctype = self.guess_type(full_path)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", etag)
+            self.end_headers()
+            self.wfile.write(data)
+        except Exception as exc:
+            logger.warning("Static serve error for %s: %s", path, exc)
+            self.send_error(500, "Internal Server Error")
+
+    def _handle_websocket(self, query_params: dict):
+        # 1. Strict Origin check (fixes C-02, M-07)
+        if not self._origin_allowed():
+            self.send_error(403, "Forbidden Origin")
+            return
+        # 2. Authenticate via one-time WS ticket or token header (fixes C-02)
+        ticket = (query_params.get("ticket") or [""])[0]
+        if not (self._authorized() or self._consume_ws_ticket(ticket)):
+            self.send_error(401, "Unauthorized")
+            return
+
+        key = self.headers.get("Sec-WebSocket-Key", "").strip()
+        if not key:
+            self.send_error(400, "Missing Sec-WebSocket-Key")
+            return
+
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("utf-8")).digest()).decode("utf-8")
+        handshake = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+        )
+        sock = self.connection
+        sock.settimeout(90.0)
+        sock.sendall(handshake.encode("utf-8"))
+
+        with SYNC_LOCK:
+            WS_CLIENTS[sock] = threading.Lock()
+            peer_count = len(WS_CLIENTS)
+            fresh = (time.time() - SHARED_STATE["updatedAt"]) < 6.0
+            latest = SHARED_STATE["telemetry"] if fresh else None
+
+        ws_broadcast({"type": "peers", "count": peer_count})
+        if latest:
+            ws_send_json(sock, {"type": "telemetry", "data": latest})
+
+        try:
+            while True:
+                opcode, payload = ws_read_message(sock, require_mask=True)
+                if opcode is None or opcode == 0x8:
+                    break
+                if opcode == 0x9:
+                    with SYNC_LOCK:
+                        lk = WS_CLIENTS.get(sock)
+                    if lk:
+                        with lk:
+                            sock.sendall(ws_encode_frame(payload, opcode=0xA))
+                    continue
+                if opcode != 0x1:
+                    continue
+                try:
+                    msg = json.loads(payload.decode("utf-8", errors="replace"))
+                except Exception:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                mtype = msg.get("type")
+                if mtype == "telemetry" and isinstance(msg.get("data"), dict):
+                    tel = metrics.coerce_telemetry(msg["data"])
+                    if tel.get("test"):
+                        # Isolate Demo Sim from live shared state & real push alerts (H-05)
+                        continue
+                    with SYNC_LOCK:
+                        SHARED_STATE["telemetry"] = tel
+                        SHARED_STATE["updatedAt"] = time.time()
+                        SHARED_STATE["everConnected"] = True
+                        SHARED_STATE["offlineAlertSent"] = False
+                        cmds = list(PENDING_COMMANDS)
+                        PENDING_COMMANDS.clear()
+                    HISTORY_STORE.add_sample(tel)
+                    ws_broadcast({"type": "telemetry", "data": tel}, exclude=sock)
+                    maybe_auto_push_alarm(tel)
+                    for c in cmds:
+                        ws_send_json(sock, {"type": "command", "cmd": c})
+                elif mtype == "command":
+                    raw_cmd = str(msg.get("cmd") or "").strip().upper()
+                    confirmed = bool(msg.get("confirmed", False))
+                    with SYNC_LOCK:
+                        curr_tel = SHARED_STATE["telemetry"] or {}
+                    vetted = vet_command(raw_cmd, curr_tel, confirmed=confirmed)
+                    if vetted:
+                        sent_usb = bool(ESP_BRIDGE and ESP_BRIDGE.send_command(vetted))
+                        if not sent_usb:
+                            with SYNC_LOCK:
+                                PENDING_COMMANDS.append(vetted)
+                                del PENDING_COMMANDS[:-20]
+                        ws_broadcast({"type": "command", "cmd": vetted}, exclude=sock)
+                    else:
+                        ws_send_json(sock, {"type": "command_rejected", "cmd": raw_cmd, "reason": "Blocked by safety interlock or allowlist"})
+                elif mtype == "test_alert":
+                    ws_broadcast({"type": "test_alert", "ts": time.time()}, exclude=sock)
+                    trigger_native_web_push_async(
+                        "[TEST] HomeSaver Test Alert",
+                        "TEST ONLY: Instant phone alert channel is working.",
+                        True,
+                    )
+                    trigger_server_ntfy_async(
+                        "[TEST] HomeSaver Test Alert",
+                        "TEST ONLY: Phone backup alert channel is working.",
+                        "4",
+                    )
+                elif mtype == "ping":
+                    ws_send_json(sock, {"type": "pong", "ts": time.time()})
+        except Exception:
+            pass
+        finally:
+            ws_remove_client(sock)
+            self.close_connection = True
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/health":
+            self._send_json({"ok": True, "service": "HomeSaver AI"})
+            return
+
+        if path == "/ws" and "websocket" in (self.headers.get("Upgrade", "").lower()):
+            self._handle_websocket(qs)
+            return
+
+        # Public auth status & localhost-only bootstrap (C-02)
+        if path == "/api/auth/status":
+            self._send_json({"authenticated": self._authorized(), "requiresPairing": True})
+            return
+
+        if path == "/api/auth/local-bootstrap":
+            if not self._is_loopback() or not self._origin_allowed():
+                self._send_json({"error": "Loopback access only"}, status=403)
+                return
+            self._send_json({"ok": True, "token": API_TOKEN, "pairingPin": PAIRING_PIN})
+            return
+
+        # All other /api/* endpoints require valid X-HomeSaver-Token (C-02)
+        if path.startswith("/api/"):
+            if not self._authorized():
+                self._send_json({"error": "Unauthorized"}, status=401)
+                return
+
+            if path in ("/api/ai/status", "/api/ollama/status"):
+                online, _ = pick_primary_qwen_3b()
+                self._send_json({
+                    "online": online,
+                    "label": "HomeSaver AI: Active" if online else "HomeSaver AI: Local Guard",
+                })
+                return
+
+            if path == "/api/network":
+                ip = get_lan_ip()
+                pub_url = ""
+                url_file = os.path.join(BASE_DIR, "current_tunnel_url.txt")
+                try:
+                    if os.path.exists(url_file):
+                        with open(url_file, "r", encoding="utf-8") as f:
+                            pub_url = f.read().strip()
+                except Exception:
+                    pub_url = ""
+                if not pub_url:
+                    pub_url = os.environ.get("HOMESAVER_PUBLIC_URL", "").strip()
+                with SYNC_LOCK:
+                    peers = len(WS_CLIENTS)
+                self._send_json({
+                    "ip": ip,
+                    "port": PORT,
+                    "url": pub_url or f"http://{ip}:{PORT}",
+                    "lanUrl": f"http://{ip}:{PORT}",
+                    "publicUrl": pub_url,
+                    "wsPeers": peers,
+                    "pairingPin": PAIRING_PIN if self._is_loopback() else "",
+                })
+                return
+
+            if path == "/api/push/vapid-key":
+                self._send_json({
+                    "publicKey": webpush_native.get_vapid_public_key(),
+                    "subscribers": len(webpush_native.load_subscriptions()),
+                })
+                return
+
+            if path == "/api/serial/status":
+                self._send_json(ESP_BRIDGE.get_status() if ESP_BRIDGE else {"available": False, "connected": False})
+                return
+
+            if path == "/api/notify/config":
+                self._send_json({"topic": load_ntfy_topic()})
+                return
+
+            if path == "/api/sync/state":
+                with SYNC_LOCK:
+                    fresh = (time.time() - SHARED_STATE["updatedAt"]) < 6.0
+                    tel = SHARED_STATE["telemetry"] if fresh else None
+                    alert_info = {
+                        "active": ALERT_STATE["active"],
+                        "acked": ALERT_STATE["acked"],
+                        "cause": ALERT_STATE["cause"],
+                    }
+                out = dict(tel) if isinstance(tel, dict) else {}
+                out["fresh"] = bool(fresh and tel)
+                out["connected"] = bool(out.get("connected", False) and fresh)
+                out["alertState"] = alert_info
+                self._send_json(out)
+                return
+
+            if path == "/api/system/diagnostics":
+                now = time.time()
+                with SYNC_LOCK:
+                    updated_at = SHARED_STATE["updatedAt"]
+                    tel = SHARED_STATE["telemetry"] if isinstance(SHARED_STATE["telemetry"], dict) else {}
+                    ws_peers = len(WS_CLIENTS)
+                    alert_snapshot = {
+                        "active": ALERT_STATE["active"],
+                        "acked": ALERT_STATE["acked"],
+                        "cause": ALERT_STATE["cause"],
+                        "escalations": ALERT_STATE.get("escalationIdx", 0),
+                    }
+                age = round(now - updated_at, 2) if updated_at > 0 else None
+                vapid_meta = webpush_native.load_or_create_vapid()
+                self._send_json({
+                    "ok": True,
+                    "timestamp": int(now),
+                    "security": {
+                        "staticAllowlist": True,
+                        "authEnabled": True,
+                        "wsOriginChecked": True,
+                        "wsMaskingEnforced": True,
+                        "commandInterlocks": True,
+                        "vapidRotatedAt": vapid_meta.get("rotated_at", 0),
+                        "pushSubscribers": len(webpush_native.load_subscriptions()),
+                    },
+                    "safety": {
+                        "espConnected": bool(tel.get("connected", False) and age is not None and age < OFFLINE_HEARTBEAT_SEC),
+                        "lastTelemetryAgeSec": age,
+                        "heartbeatTimeoutSec": OFFLINE_HEARTBEAT_SEC,
+                        "preAlarm": bool(tel.get("preAlarm", False)),
+                        "fault": bool(tel.get("fault", False)),
+                        "alert": alert_snapshot,
+                    },
+                    "wsPeers": ws_peers,
+                    "bridge": ESP_BRIDGE.get_status() if ESP_BRIDGE else {"available": False, "connected": False},
+                    "historyToday": HISTORY_STORE.today_stats(),
+                })
+                return
+
+            if path == "/api/history":
+                period = (qs.get("period") or ["day"])[0]
+                try:
+                    limit = int((qs.get("limit") or ["200"])[0])
+                    offset = int((qs.get("offset") or ["0"])[0])
+                except ValueError:
+                    self._send_json({"error": "Invalid pagination parameters"}, status=400)
+                    return
+                res = HISTORY_STORE.query(period=period, limit=limit, offset=offset)
+                res["todayStats"] = HISTORY_STORE.today_stats()
+                self._send_json(res)
+                return
+
+            if path == "/api/weather":
+                lat_param = (qs.get("lat") or [None])[0]
+                lon_param = (qs.get("lon") or [None])[0]
+                city_param = (qs.get("city") or [None])[0]
+                force_param = (qs.get("force") or ["0"])[0] in ("1", "true", "yes")
+                lat_val = None
+                lon_val = None
+                if lat_param is not None and lon_param is not None:
+                    try:
+                        lat_val = float(lat_param)
+                        lon_val = float(lon_param)
+                    except ValueError:
+                        self._send_json({"error": "Invalid coordinates"}, status=400)
+                        return
+                wx = fetch_live_weather(lat=lat_val, lon=lon_val, force=force_param, city=city_param)
+                with SYNC_LOCK:
+                    curr_tel = dict(SHARED_STATE["telemetry"]) if SHARED_STATE["telemetry"] else {}
+                greet = build_daily_greeting(wx, curr_tel)
+                self._send_json({"ok": bool(wx.get("available")), "weather": wx, "greeting": greet})
+                return
+
+            self._send_json({"error": "Not found"}, status=404)
+            return
+
+        # Strict public static file allowlist (C-01)
+        self._serve_public_static(path)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        # CSRF check: block foreign Origin on state-changing POSTs (C-02)
+        if not self._origin_allowed():
+            self._send_json({"error": "Forbidden Origin"}, status=403)
+            return
+
+        body = self._read_json()
+        if body is None:
+            return
+
+        # Pairing endpoint (rate-limited, no prior token required)
+        if path == "/api/auth/pair":
+            ip = self.client_address[0] or "unknown"
+            now = time.time()
+            with SYNC_LOCK:
+                PAIR_ATTEMPTS[ip] = [t for t in PAIR_ATTEMPTS[ip] if (now - t) < 60.0]
+                if len(PAIR_ATTEMPTS[ip]) >= 10:
+                    self._send_json({"error": "Too many pairing attempts. Wait 60s."}, status=429)
+                    return
+                PAIR_ATTEMPTS[ip].append(now)
+            pin = str(body.get("pin") or "").strip()
+            tok = str(body.get("token") or "").strip()
+            if (pin and hmac.compare_digest(pin, PAIRING_PIN)) or (tok and hmac.compare_digest(tok, API_TOKEN)):
+                self._send_json({"ok": True, "token": API_TOKEN})
+                return
+            self._send_json({"error": "Invalid pairing PIN or token"}, status=401)
+            return
+
+        # All other POST /api/* require valid X-HomeSaver-Token (C-02)
+        if not self._authorized():
+            self._send_json({"error": "Unauthorized"}, status=401)
+            return
+
+        if path == "/api/auth/ws-ticket":
+            ticket = secrets.token_urlsafe(24)
+            with SYNC_LOCK:
+                WS_TICKETS[ticket] = time.time() + 60.0
+            self._send_json({"ok": True, "ticket": ticket, "expiresIn": 60})
+            return
+
+        if path == "/api/alerts/ack":
+            was_active = acknowledge_active_alert()
+            ws_broadcast({"type": "alert_acked", "ts": time.time()})
+            self._send_json({"ok": True, "wasActive": was_active})
+            return
+
+        if path == "/api/history/clear":
+            HISTORY_STORE.clear()
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/sync/push":
+            raw_tel = body.get("telemetry") if isinstance(body.get("telemetry"), dict) else body
+            tel = metrics.coerce_telemetry(raw_tel)
+            if tel.get("test"):
+                # Do not overwrite live state or push real alerts from Demo Sim (H-05)
+                self._send_json({"ok": True, "ignoredTest": True, "commands": []})
+                return
+            with SYNC_LOCK:
+                SHARED_STATE["telemetry"] = tel
+                SHARED_STATE["updatedAt"] = time.time()
+                SHARED_STATE["everConnected"] = True
+                SHARED_STATE["offlineAlertSent"] = False
+                cmds = list(PENDING_COMMANDS)
+                PENDING_COMMANDS.clear()
+            HISTORY_STORE.add_sample(tel)
+            ws_broadcast({"type": "telemetry", "data": tel})
+            maybe_auto_push_alarm(tel)
+            self._send_json({"ok": True, "commands": cmds})
+            return
+
+        if path == "/api/sync/command":
+            raw_cmd = str(body.get("cmd") or "").strip().upper()
+            confirmed = bool(body.get("confirmed", False))
+            with SYNC_LOCK:
+                curr_tel = SHARED_STATE["telemetry"] or {}
+            vetted = vet_command(raw_cmd, curr_tel, confirmed=confirmed)
+            if not vetted:
+                self._send_json(
+                    {"ok": False, "error": "Command rejected by safety allowlist or active-alarm interlock"},
+                    status=403,
+                )
+                return
+            sent_usb = bool(ESP_BRIDGE and ESP_BRIDGE.send_command(vetted))
+            if not sent_usb:
+                with SYNC_LOCK:
+                    PENDING_COMMANDS.append(vetted)
+                    del PENDING_COMMANDS[:-20]
+            ws_broadcast({"type": "command", "cmd": vetted})
+            self._send_json({
+                "ok": True,
+                "queued": vetted,
+                "usbDirect": bool(ESP_BRIDGE and ESP_BRIDGE.get_status().get("connected")),
+            })
+            return
+
+        if path == "/api/serial/pause":
+            try:
+                secs = float(body.get("seconds", 90))
+            except (ValueError, TypeError):
+                self._send_json({"error": "Invalid seconds value"}, status=400)
+                return
+            clamped = ESP_BRIDGE.pause(secs) if ESP_BRIDGE else min(120.0, max(5.0, secs))
+            self._send_json({"ok": True, "paused": True, "seconds": clamped})
+            return
+
+        if path == "/api/serial/resume":
+            if ESP_BRIDGE:
+                ESP_BRIDGE.resume()
+            self._send_json({"ok": True, "paused": False})
+            return
+
+        if path == "/api/push/subscribe":
+            ok_sub, count, reason = webpush_native.add_subscription(body)
+            if not ok_sub:
+                self._send_json({"ok": False, "error": reason, "subscribers": count}, status=400)
+                return
+            self._send_json({"ok": True, "subscribers": count})
+            return
+
+        if path == "/api/push/test":
+            sent, total = webpush_native.broadcast_web_push(
+                "[TEST] HomeSaver AI Alert Check",
+                "TEST ONLY: Lock-screen push is active for gas and high-temperature alerts.",
+                True,
+            )
+            topic = load_ntfy_topic()
+            ntfy_ok = False
+            if topic:
+                ntfy_ok, _ = send_ntfy_push(
+                    topic,
+                    "[TEST] HomeSaver AI Alert Check",
+                    "TEST ONLY: Backup ntfy push is active.",
+                    "4",
+                )
+            self._send_json({
+                "ok": (sent > 0 or ntfy_ok),
+                "sent": sent,
+                "total": total,
+                "subscribers": total,
+                "ntfyOk": ntfy_ok,
+                "ntfyTopic": topic,
+                "error": "" if (sent > 0 or ntfy_ok) else "No phone subscribed yet. Enable Alerts on your phone first.",
+            })
+            return
+
+        if path == "/api/sync/test-alert":
+            ws_broadcast({"type": "test_alert", "ts": time.time()})
+            trigger_native_web_push_async(
+                "[TEST] HomeSaver Test Alert",
+                "TEST ONLY: Instant phone alert channel is working.",
+                True,
+            )
+            ntfy_sent = trigger_server_ntfy_async(
+                "[TEST] HomeSaver Test Alert",
+                "TEST ONLY: Phone backup alert channel is working.",
+                "4",
+            )
+            with SYNC_LOCK:
+                peers = len(WS_CLIENTS)
+            self._send_json({"ok": True, "peers": peers, "ntfySent": ntfy_sent})
+            return
+
+        if path == "/api/notify/config":
+            saved = save_ntfy_topic(str(body.get("topic", "")))
+            ws_broadcast({"type": "ntfy_config", "topic": saved})
+            self._send_json({"ok": True, "topic": saved})
+            return
+
+        if path == "/api/notify/ntfy":
+            topic = str(body.get("topic") or "") or load_ntfy_topic()
+            ok, info = send_ntfy_push(
+                topic,
+                str(body.get("title") or "HomeSaver Alert"),
+                str(body.get("message") or "Alert triggered."),
+                str(body.get("priority") or "5"),
+            )
+            self._send_json({"ok": ok, "info": info})
+            return
+
+        if path == "/api/copilot":
+            user_message = str(body.get("message") or "").strip()
+            if not user_message:
+                self._send_json({"error": "Empty message"}, status=400)
+                return
+
+            # Prefer authoritative server telemetry if live; coerce safely to stop prompt injection (C-05)
+            client_tel = body.get("telemetry") if isinstance(body.get("telemetry"), dict) else {}
+            with SYNC_LOCK:
+                live_tel = SHARED_STATE["telemetry"] if (time.time() - SHARED_STATE["updatedAt"]) < 6.0 else None
+            tel = metrics.coerce_telemetry(live_tel or client_tel)
+
+            raw_history = body.get("history")
+            history = raw_history if isinstance(raw_history, list) else []
+
+            inferred_raw = infer_actions_from_text(user_message, tel=tel, history=history)
+            approved_actions = []
+            blocked_actions = []
+            for act in inferred_raw:
+                if act in ("SHOW_CHART", "SIM_GAS_LEAK") or act.startswith("UI:"):
+                    approved_actions.append(act)
+                else:
+                    vetted = vet_command(act, tel, confirmed=False)
+                    if vetted:
+                        approved_actions.append(vetted)
+                    else:
+                        blocked_actions.append(act)
+                        # During an active alarm, safely mute buzzer for 30s if user asked BUZZER:OFF
+                        if act == "BUZZER:OFF" and "BUZZER:MUTE" not in approved_actions:
+                            approved_actions.append("BUZZER:MUTE")
+
+            # Smart hardware-presence guard: refuse hardware commands if ESP32 is offline/disconnected
+            esp_connected = bool(tel.get("connected", False))
+            offline_blocked = []
+            if not esp_connected:
+                offline_blocked = [a for a in approved_actions if _is_hardware_action(a)]
+                approved_actions = [a for a in approved_actions if not _is_hardware_action(a)]
+                blocked_actions = [a for a in blocked_actions if not _is_hardware_action(a)]
+
+            if offline_blocked and not approved_actions:
+                self._send_json({
+                    "reply": fallback_reply(user_message, tel, [], blocked=[], offline_blocked=offline_blocked),
+                    "actions": [],
+                    "proposedActions": [],
+                    "serverDispatched": False,
+                    "espOffline": True,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
+            def _dispatch_bridge(act_list) -> bool:
+                if not ESP_BRIDGE or not esp_connected:
+                    return False
+                dispatched_any = False
+                for act in act_list:
+                    if not _is_hardware_action(act):
+                        continue
+                    if ESP_BRIDGE.send_command(act):
+                        dispatched_any = True
+                return dispatched_any
+
+            # Instant deterministic replies for Help Guide, Detailed Multi-Period Reports, and System Diagnostics
+            if "UI:HELP_COMMANDS" in approved_actions:
+                self._send_json({
+                    "reply": _format_commands_help(_is_arabic(user_message)),
+                    "actions": approved_actions,
+                    "proposedActions": [],
+                    "serverDispatched": False,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
+            if any(a in approved_actions for a in ("UI:REPORT_DETAILED", "UI:REPORT_WEEK", "UI:REPORT_MONTH", "UI:DIAGNOSTICS")):
+                dispatched = _dispatch_bridge(approved_actions)
+                ar_lang = _is_arabic(user_message)
+                period = "month" if "UI:REPORT_MONTH" in approved_actions else ("week" if "UI:REPORT_WEEK" in approved_actions else "day")
+                pstats = HISTORY_STORE.period_stats(period)
+                gas_pct = round(min(100.0, (tel["gas"] / max(1, tel["thresh"])) * 100.0), 1)
+                if "UI:DIAGNOSTICS" in approved_actions:
+                    with SYNC_LOCK:
+                        age = round(time.time() - SHARED_STATE["updatedAt"], 1) if SHARED_STATE["updatedAt"] > 0 else None
+                        peers = len(WS_CLIENTS)
+                    subs = len(webpush_native.load_subscriptions())
+                    if ar_lang:
+                        diag_reply = (
+                            f"تشخيص نظام HomeSaver AI: "
+                            f"الاتصال {'متصل' if tel.get('connected') else 'غير متصل'} (آخر قراءة منذ {age if age is not None else '--'} ثانية)، "
+                            f"الحساسات: غاز ({tel['gasHealth']})، حرارة DHT11 ({tel['dhtHealth']})، إضاءة LDR ({tel['ldrHealth']}). "
+                            f"الأمان: الحماية والتشفير والـ Interlocks فعالة 100%، أجهزة متصلة حالياً: {peers}، مشتركي إشعارات الموبايل: {subs}، "
+                            f"قراءات اليوم المسجلة: {pstats['count']}. درجة الأمان الحالية: {tel['safetyScore']}%."
+                        )
+                    else:
+                        diag_reply = (
+                            f"HomeSaver AI Diagnostics: ESP32 {'Online' if tel.get('connected') else 'Offline'} (last packet {age if age is not None else '--'}s ago). "
+                            f"Sensors: Gas={tel['gasHealth']}, DHT11={tel['dhtHealth']}, LDR={tel['ldrHealth']}. "
+                            f"Security: Auth, WS Origin/Masking & Alarm Interlocks active, {peers} live peers, {subs} push subscribers, "
+                            f"{pstats['count']} samples today. Current Safety Score: {tel['safetyScore']}%."
+                        )
+                    self._send_json({
+                        "reply": diag_reply,
+                        "actions": approved_actions,
+                        "proposedActions": blocked_actions,
+                        "serverDispatched": dispatched,
+                        "brand": "HomeSaver AI",
+                    })
+                    return
+
+                period_lbl_ar = {"day": "اليوم", "week": "آخر 7 أيام", "month": "آخر 30 يوماً"}[period]
+                period_lbl_en = {"day": "Today", "week": "Last 7 Days", "month": "Last 30 Days"}[period]
+                clim_ar = f"{tel['tempC']:.1f}°C ورطوبة {int(tel['humidity'])}%" if tel["dhtOk"] else "حساس الحرارة غير متصل"
+                clim_en = f"{tel['tempC']:.1f} C / {int(tel['humidity'])}% RH" if tel["dhtOk"] else "DHT11 disconnected"
+                hist_ar = (
+                    f"سجل {period_lbl_ar}: {pstats['count']} قراءة، المتوسط {pstats['avg']} ADC (أدنى {pstats['min']} / أعلى {pstats['peak']} الساعة {pstats['peakTime']})، "
+                    f"متوسط درجة الأمان {pstats['avgScore']}%، الإنذارات: {pstats['alarms']}، التنبيهات المبكرة: {pstats['preAlarms']}، الأعطال: {pstats['faults']}."
+                    if pstats["count"] else f"سجل {period_lbl_ar}: لا توجد قراءات مسجلة في هذه الفترة بعد."
+                )
+                hist_en = (
+                    f"{period_lbl_en} history: {pstats['count']} samples, avg {pstats['avg']} ADC (min {pstats['min']} / peak {pstats['peak']} at {pstats['peakTime']}), "
+                    f"avg safety score {pstats['avgScore']}%, alarms: {pstats['alarms']}, pre-alarms: {pstats['preAlarms']}, faults: {pstats['faults']}."
+                    if pstats["count"] else f"{period_lbl_en} history: no samples recorded in this period yet."
+                )
+                if ar_lang:
+                    rep_reply = (
+                        f"تقرير HomeSaver AI المفصل ({period_lbl_ar}): "
+                        f"الحالة الحالية {'إنذار نشط' if (tel['alarm'] or tel['emergency']) else ('تحذير حرارة مرتفعة' if tel['heatAlert'] else 'آمن ومستقر')} بدرجة أمان {tel['safetyScore']}%. "
+                        f"الغاز الآن: {tel['gas']} ADC ({gas_pct}% من حد الإنذار {tel['thresh']} ADC، مؤشر نسبي {tel['gasIndex']}، تقدير ~{tel['ppm']} ppm / {tel['lel']:.1f}% LEL، معدل التغير {tel['slope']:+.1f} ADC/s). "
+                        f"المناخ والإضاءة: {clim_ar}، الإضاءة {tel['lightPct']}% ({tel['lightState']}). "
+                        f"الأجهزة: المروحة {'شغالة' if tel.get('fanOn') else 'مطفية'} ({tel.get('fanMode', 'AUTO')})، الشباك {'مفتوح' if tel.get('windowOpen') else 'مقفول'} ({tel.get('windowMode', 'AUTO')})، البزر {'شغال' if tel.get('buzzerOn') else 'هادي'}. "
+                        f"صحة الحساسات: غاز {tel['gasHealth']}، حرارة {tel['dhtHealth']}، إضاءة {tel['ldrHealth']}. "
+                        f"{hist_ar}"
+                    )
+                else:
+                    rep_reply = (
+                        f"HomeSaver AI Detailed Report ({period_lbl_en}): "
+                        f"Status is {'ACTIVE ALARM' if (tel['alarm'] or tel['emergency']) else ('HIGH-TEMP WARNING' if tel['heatAlert'] else 'SAFE')} with {tel['safetyScore']}% Safety Score. "
+                        f"Gas: {tel['gas']} ADC ({gas_pct}% of {tel['thresh']} ADC threshold, Relative Index {tel['gasIndex']}, ~{tel['ppm']} ppm est., {tel['lel']:.1f}% LEL, slope {tel['slope']:+.1f} ADC/s). "
+                        f"Climate & Light: {clim_en}, Light {tel['lightPct']}% ({tel['lightState']}). "
+                        f"Actuators: Fan {'ON' if tel.get('fanOn') else 'OFF'} ({tel.get('fanMode', 'AUTO')}), Window {'OPEN' if tel.get('windowOpen') else 'CLOSED'} ({tel.get('windowMode', 'AUTO')}), Buzzer {'ON' if tel.get('buzzerOn') else 'OFF'}. "
+                        f"Sensor Health: Gas={tel['gasHealth']}, DHT11={tel['dhtHealth']}, LDR={tel['ldrHealth']}. "
+                        f"{hist_en}"
+                    )
+                self._send_json({
+                    "reply": rep_reply,
+                    "actions": approved_actions,
+                    "proposedActions": blocked_actions,
+                    "serverDispatched": dispatched,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
+            online, model = pick_primary_qwen_3b()
+            if not online:
+                dispatched = _dispatch_bridge(approved_actions)
+                reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
+                self._send_json({
+                    "reply": reply,
+                    "actions": approved_actions,
+                    "proposedActions": blocked_actions,
+                    "serverDispatched": dispatched,
+                    "espOffline": not esp_connected,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
+            # Strict numeric/enum telemetry summary (no untrusted raw strings -> prevents prompt injection)
+            stats = HISTORY_STORE.today_stats()
+            wstats = HISTORY_STORE.period_stats("week")
+            wx = fetch_live_weather()
+            if wx.get("available"):
+                wx_line = (
+                    f"- Outdoor Weather ({wx['city']}, Open-Meteo): {wx['conditionEn']} ({wx['conditionAr']}), "
+                    f"{wx['tempC']} C (Feels {wx['feelsLikeC']} C, High {wx['tempMaxC']} C / Low {wx['tempMinC']} C), "
+                    f"Humidity {wx['humidity']}%, Wind {wx['windKmh']} km/h (gusts {wx['windGustsKmh']} km/h, {wx['windDirEn']}), "
+                    f"Pressure {wx['pressureHpa']} hPa, Modeled US AQI {wx.get('aqi') if wx.get('aqi') is not None else 'N/A'} ({wx['aqiLabelEn']}), "
+                    f"PM2.5 {wx.get('pm25') if wx.get('pm25') is not None else 'N/A'} ug/m3\n"
+                )
+            else:
+                wx_line = "- Outdoor Weather: temporarily unavailable\n"
+            gas_pct = round(min(100.0, (tel["gas"] / max(1, tel["thresh"])) * 100.0), 1)
+            temp_str = f"{tel['tempC']:.1f} C / {int(tel['humidity'])}% RH" if tel["dhtOk"] else "DISCONNECTED"
+            exec_note = f"\n- EXECUTED_NOW_BY_SYSTEM: {', '.join(approved_actions)} (confirm these cleanly to the user!)" if approved_actions else ""
+            if offline_blocked:
+                exec_note += f"\n- REFUSED_ESP32_OFFLINE: {', '.join(offline_blocked)} (ESP32 is NOT connected — tell the user clearly these hardware actions could not be executed because ESP32 is disconnected!)"
+            telemetry_summary = (
+                f"LIVE ESP32 TELEMETRY (sanitized):\n"
+                f"- Connected: {bool(tel.get('connected', False))}\n"
+                f"- Gas (MQ P34): {tel['gas']} ADC ({gas_pct}% of threshold, Relative Index {tel['gasIndex']}, ~{tel['ppm']} ppm est., {tel['lel']:.1f}% LEL) | Health: {tel['gasHealth']}\n"
+                f"- Climate (DHT11 P14): {temp_str} | High-Temp Warning (>=45C): {tel['heatAlert']} | Health: {tel['dhtHealth']}\n"
+                f"- Light (LDR P35): {tel['lightPct']}% ({tel['lightState']}) | Health: {tel['ldrHealth']}\n"
+                f"{wx_line}"
+                f"- Baseline: {tel['base']} ADC | Peak: {tel['peak']} ADC | Threshold ON/OFF: {tel['thresh']}/{tel['thOff']} ADC\n"
+                f"- Rate of Rise: {tel['slope']} ADC/s | Warming Up: {tel['warmingUp']} | PreAlarm: {tel.get('preAlarm', False)} | Fault: {tel['fault']}\n"
+                f"- Alarm: {tel['alarm']} | Emergency: {tel['emergency']}\n"
+                f"- Fan: {'ON' if tel.get('fanOn') else 'OFF'} ({tel.get('fanMode', 'AUTO')})\n"
+                f"- Servo Window: {'OPEN' if tel.get('windowOpen') else 'CLOSED'} ({tel.get('windowMode', 'AUTO')})\n"
+                f"- Buzzer: {'ON' if tel.get('buzzerOn') else 'OFF'}\n"
+                f"- Safety Score: {tel['safetyScore']}%\n"
+                f"- Today's Stats: {stats['count']} samples, Avg {stats['avg']} ADC, Peak {stats['peak']} ADC at {stats['peakTime']}, Alarms: {stats['alarms']}\n"
+                f"- Weekly Stats (7d): {wstats['count']} samples, Avg {wstats['avg']} ADC, Peak {wstats['peak']} ADC, Avg Score {wstats['avgScore']}%, Alarms: {wstats['alarms']}"
+                f"{exec_note}"
+            )
+
+            messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n\n" + telemetry_summary}]
+            for h in history[-8:]:
+                if isinstance(h, dict) and h.get("role") in ("user", "assistant") and isinstance(h.get("content"), str) and h["content"].strip():
+                    messages.append({"role": h["role"], "content": h["content"][:1000]})
+            messages.append({"role": "user", "content": user_message[:1000]})
+
+            ok_chat, resp_data = ollama_request(
+                "POST",
+                "/api/chat",
+                payload={
+                    "model": model,
+                    "messages": messages,
+                    "stream": False,
+                    "options": {"temperature": 0.25, "num_predict": 420},
+                },
+                timeout=18.0,
+            )
+
+            if not ok_chat:
+                dispatched = _dispatch_bridge(approved_actions)
+                reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions)
+                self._send_json({
+                    "reply": reply,
+                    "actions": approved_actions,
+                    "proposedActions": blocked_actions,
+                    "serverDispatched": dispatched,
+                    "brand": "HomeSaver AI",
+                })
+                return
+
+            text = str((resp_data.get("message") or {}).get("content") or "").strip()
+            ai_raw_actions = re.findall(r"\[ACTION:([A-Z0-9_:]+)\]", text)
+            clean_text = re.sub(r"\s*\[ACTION:[A-Z0-9_:]+\]", "", text).strip()
+            clean_text = re.sub(r"[*_`#]", "", clean_text).strip()
+
+            # NEVER execute free LLM hardware tags directly — only propose them for user confirmation (C-05)
+            proposed = list(blocked_actions)
+            for a in ai_raw_actions:
+                if a == "SHOW_CHART" and "SHOW_CHART" not in approved_actions:
+                    approved_actions.append("SHOW_CHART")
+                elif not esp_connected and _is_hardware_action(a):
+                    continue
+                elif a in ("BUZZER:MUTE", "BUZZER:OFF") and ("BUZZER:OFF" in approved_actions or "BUZZER:MUTE" in approved_actions):
+                    continue
+                elif a not in approved_actions and a not in proposed:
+                    # Only propose recognized allowlisted/guarded commands
+                    if vet_command(a, {}, confirmed=True):
+                        proposed.append(a)
+
+            dispatched = _dispatch_bridge(approved_actions)
+            self._send_json({
+                "reply": clean_text or fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked),
+                "actions": approved_actions,
+                "proposedActions": proposed,
+                "serverDispatched": dispatched,
+                "espOffline": not esp_connected,
+                "brand": "HomeSaver AI",
+            })
+            return
+
+        if path == "/api/tts":
+            tts_text = str(body.get("text") or "").strip()
+            lang_hint = str(body.get("lang") or "").strip()
+            if not tts_text:
+                self._send_json({"error": "Empty text"}, status=400)
+                return
+            if edge_tts is None:
+                self._send_json({"error": "Neural TTS unavailable"}, status=503)
+                return
+            try:
+                audio_bytes = synthesize_neural_tts(tts_text, lang_hint)
+            except Exception as e:
+                logger.warning("Neural TTS error: %s", e)
+                audio_bytes = b""
+            if not audio_bytes:
+                self._send_json({"error": "Neural TTS synthesis failed"}, status=503)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(len(audio_bytes)))
+            self.end_headers()
+            self.wfile.write(audio_bytes)
+            return
+
+        self._send_json({"error": "Not found"}, status=404)
+
+
+class HardenedThreadingTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def create_server(host: str = "0.0.0.0", port: int = PORT) -> HardenedThreadingTCPServer:
+    return HardenedThreadingTCPServer((host, port), HomeSaverHandler)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="HomeSaver AI Hardened Server")
+    parser.add_argument("--no-browser", action="store_true", help="Do not open a browser window on startup")
+    parser.add_argument("--port", type=int, default=PORT, help="HTTP/WebSocket port")
+    args = parser.parse_args()
+    PORT = args.port
+
+    os.chdir(BASE_DIR)
+    # Ensure VAPID keys and random ntfy topic exist inside data/
+    webpush_native.load_or_create_vapid()
+    ntfy_topic = load_ntfy_topic()
+
+    is_cloud = bool(os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("HOMESAVER_DISABLE_SERIAL", "").strip() in ("1", "true", "yes"))
+    if not is_cloud:
+        ESP_BRIDGE = ESP32AutoBridge(on_bridge_telemetry, on_bridge_disconnect)
+        ESP_BRIDGE.start()
+
+    threading.Thread(target=_heartbeat_watchdog_loop, name="esp32-heartbeat", daemon=True).start()
+    threading.Thread(target=_morning_briefing_loop, name="morning-briefing", daemon=True).start()
+
+    url = f"http://localhost:{PORT}"
+    no_browser = is_cloud or args.no_browser or os.environ.get("HOMESAVER_NO_BROWSER", "").strip() in ("1", "true", "yes")
+    if not no_browser:
+        threading.Timer(0.7, lambda: webbrowser.open(url)).start()
+
+    with create_server("0.0.0.0", PORT) as httpd:
+        logger.info("HomeSaver AI Hardened Server running at %s", url)
+        logger.info("Remote Pairing PIN: %s (enter this on phone/remote browsers)", PAIRING_PIN)
+        logger.info("ntfy backup topic: %s", ntfy_topic)
+        logger.info("Auto-ESP32 USB Bridge + Hardened Web Push + Authenticated WebSocket (/ws) ready.")
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            logger.info("Shutting down HomeSaver AI server...")
+        finally:
+            if ESP_BRIDGE:
+                ESP_BRIDGE.stop()

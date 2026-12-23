@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HomeSaver AI — Bilingual Project Report (AR / EN)</title>
+  <style>
+    :root {
+      --ink: #232026;
+      --muted: #5d5a64;
+      --sage: #e4edea;
+      --coral: #f08a5d;
+      --plum: #523b56;
+      --border: #e3e8e6;
+      --bg: #f8faf9;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      padding: 28px 18px 60px;
+    }
+    .page {
+      max-width: 960px;
+      margin: 0 auto;
+      background: #ffffff;
+      border-radius: 24px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: 0 14px 40px rgba(35, 32, 38, 0.06);
+    }
+    .hero {
+      background: linear-gradient(120deg, #d3dfdb 0%, #eaf1ee 100%);
+      padding: 32px 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .blob {
+      width: 34px;
+      height: 28px;
+      background: var(--coral);
+      border-radius: 42% 58% 54% 46% / 58% 46% 54% 42%;
+    }
+    .hero h1 { font-size: 26px; font-weight: 800; }
+    .hero p { font-size: 14px; color: #43524d; margin-top: 4px; }
+    .print-btn {
+      background: var(--plum);
+      color: #fff;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .section { padding: 28px 34px; border-bottom: 1px solid var(--border); }
+    .section:last-child { border-bottom: none; }
+    .ar { direction: rtl; text-align: right; }
+    .en { direction: ltr; text-align: left; }
+    h2 {
+      font-size: 19px;
+      font-weight: 800;
+      color: var(--plum);
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h3 { font-size: 15px; font-weight: 700; margin: 14px 0 8px; color: var(--ink); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+    .card {
+      background: #f9fbfa;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 15px 17px;
+    }
+    .card strong { display: block; margin-bottom: 4px; color: var(--ink); }
+    .card span { font-size: 13.5px; color: var(--muted); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 13.5px;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { background: var(--sage); font-weight: 700; }
+    .badge {
+      display: inline-block;
+      background: #efe8f2;
+      color: var(--plum);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .note-box {
+      background: #fff6f2;
+      border: 1px solid #f5cdb9;
+      border-radius: 14px;
+      padding: 13px 16px;
+      margin-top: 14px;
+      font-size: 13.5px;
+    }
+    @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } .section, .hero { padding: 20px; } }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .page { box-shadow: none; border: none; }
+      .print-btn { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="brand">
+        <span class="blob"></span>
+        <div>
+          <h1>HomeSaver AI — Project Report / تقرير المشروع</h1>
+          <p>ESP32 Smart Home Gas Protection + Servo Window + Local AI Copilot</p>
+        </div>
+      </div>
+      <button class="print-btn" onclick="window.print()" type="button">Print / Save PDF</button>
+    </header>
+
+    <!-- ===================== ARABIC REPORT ===================== -->
+    <section class="section ar">
+      <h2>أولاً: التقرير الكامل باللغة العربية</h2>
+      <p>
+        <strong>HomeSaver AI</strong> هو نظام ذكي متكامل لحماية المنازل من تسرب الغاز باستخدام متحكم <strong>ESP32</strong>، يجمع بين الاستجابة اللحظية للهاردوير (حساس غاز + مروحة شفط + موتور سيرفو لفتح الشباك + صفارة إنذار) وبين لوحة تحكم ويب عصرية وذكاء اصطناعي محلي يعمل بدون إنترنت ويفهم العربية والإنجليزية صوتاً وكتابة.
+      </p>
+
+      <h3>1. مميزات السوفت وير الذكية (قيمة عالية بدون تكلفة هاردوير إضافية)</h3>
+      <div class="grid">
+        <div class="card">
+          <strong>مساعد ذكاء اصطناعي محلي (HomeSaver AI)</strong>
+          <span>يعمل محلياً للتحكم والمحادثة (Ollama محلي)، بينما تتطلب الإشعارات البعيدة والوصول الخارجي (Cloudflare / Web Push / ntfy) وربط خطوط الويب اتصالاً بالإنترنت.</span>
+        </div>
+        <div class="card">
+          <strong>مكالمة صوتية حية (Live Voice Call)</strong>
+          <span>إمكانية التحدث صوتياً مع النظام والرد بصوت بشري طبيعي مع دعم المقاطعة الفورية واللغة العربية والإنجليزية.</span>
+        </div>
+        <div class="card">
+          <strong>رسوم بيانية وإحصائيات داخل الشات</strong>
+          <span>عند سؤاله عن حالة البيت اليوم أو وقت ارتفاع الغاز، يحسب المتوسط وأعلى ذروة بالساعة ويرسم منحنى الغاز مباشرة داخل المحادثة.</span>
+        </div>
+        <div class="card">
+          <strong>تهوية متزامنة أوتوماتيكية (Fan + Servo Window)</strong>
+          <span>في وضع AUTO، بمجرد ارتفاع الغاز يفتح السيرفو شباك المروحة (90 درجة) وتشغّل المروحة تلقائياً، وعند عودة الأمان يُغلق الشباك (0 درجة).</span>
+        </div>
+        <div class="card">
+          <strong>توقع التسرب قبل الإنذار (Predictive Safety Score)</strong>
+          <span>يحسب معدل ارتفاع الغاز بالثانية (ADC/s) ويعرض درجة الأمان من 100 والوقت المتوقع للوصول للخطر قبل حدوث الإنذار.</span>
+        </div>
+        <div class="card">
+          <strong>اتصال مزدوج (Bluetooth BLE + USB Serial)</strong>
+          <span>توصيل لاسلكي مباشر من المتصفح عبر Web Bluetooth أو عبر كابل USB، مع قراءات حقيقية 100% (تظهر صفر عند فصل الجهاز).</span>
+        </div>
+        <div class="card">
+          <strong>سجل تاريخي وتقارير قابلة للتصدير</strong>
+          <span>حفظ تلقائي لقراءات الغاز مع إحصائيات (المتوسط، الذروة، عدد الإنذارات)، وتصدير ملف CSV أو طباعة تقرير PDF.</span>
+        </div>
+        <div class="card">
+          <strong>أوضاع حماية ذكية ومحاكي للعرض (Demo Sim)</strong>
+          <span>أوضاع جاهزة (مطبخ 1650، نوم ليلي 1100، خارج المنزل 1250) + محاكي تسرب غاز آمن لتجربة المشروع أمام الدكاترة بدون غاز حقيقي.</span>
+        </div>
+      </div>
+
+      <h3>2. المكونات المطلوبة (الهاردوير الاقتصادي)</h3>
+      <table>
+        <thead>
+          <tr><th>المكون</th><th>العدد</th><th>الوظيفة</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>ESP32 DevKit v1</td><td>1</td><td>المتحكم الرئيسي (معالج + Bluetooth BLE + PWM)</td></tr>
+          <tr><td>حساس غاز MQ-2 أو MQ-5 أو MQ-6</td><td>1</td><td>قياس تركيز غاز البوتاجاز/الغاز الطبيعي/الدخان</td></tr>
+          <tr><td>موديول ريلاي 5V (قناة واحدة) + مروحة شفط</td><td>1</td><td>تشغيل وفصل مروحة طرد الغاز</td></tr>
+          <tr><td>موتور سيرفو (SG90 أو MG996R)</td><td>1</td><td>فتح (90°) وغلق (0°) شباك المروحة أوتوماتيكياً</td></tr>
+          <tr><td>صفارة إنذار نشطة (Active Buzzer)</td><td>1</td><td>إصدار صوت إنذار متقطع عند التسرب</td></tr>
+          <tr><td>مقاومتان (10kΩ + 20kΩ)</td><td>2</td><td>مقسم جهد (Voltage Divider) لحماية بن ADC في الـ ESP32 من جهد 5V</td></tr>
+          <tr><td>أسلاك توصيل + مصدر طاقة 5V (USB أو Adapter)</td><td>طقم</td><td>تغذية اللوحة والحساس والموتور بأرضي مشترك (Common GND)</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3. جدول توصيل البنات (Pinout & Wiring)</h3>
+      <table>
+        <thead>
+          <tr><th>المكون</th><th>طرف المكون</th><th>بن الـ ESP32</th><th>ملاحظات مهمة</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>حساس الغاز MQ</td><td>AO (الخرج التماثلي)</td><td><span class="badge">GPIO 34</span></td><td>عبر مقسم جهد 10k/20k (مهم: من 5V إلى 3.3V)</td></tr>
+          <tr><td>تغذية حساس الغاز</td><td>VCC / GND</td><td>VIN (5V) / GND</td><td>سخان الحساس يحتاج 5 فولت</td></tr>
+          <tr><td>ريلاي المروحة</td><td>IN</td><td><span class="badge">GPIO 26</span></td><td>Active-LOW (يعمل على LOW)</td></tr>
+          <tr><td>موتور السيرفو (الشباك)</td><td>Signal (برتقالي/أصفر)</td><td><span class="badge">GPIO 27</span></td><td>VCC لـ 5V و GND مشترك مع ESP32</td></tr>
+          <tr><td>الصفارة (Buzzer)</td><td>الطرف الموجب (+)</td><td><span class="badge">GPIO 25</span></td><td>الطرف السالب (-) على GND</td></tr>
+          <tr><td>حساس الحرارة والرطوبة (DHT11)</td><td>DATA</td><td><span class="badge">GPIO 14</span></td><td>مراقبة الحرارة والرطوبة (تنبيه ارتفاع الحرارة فوق 45°C، وليس كاشف حريق معتمداً)</td></tr>
+          <tr><td>حساس الإضاءة (LDR)</td><td>AO (الخرج التماثلي)</td><td><span class="badge">GPIO 35</span></td><td>قياس شدة الإضاءة المحيطة (ADC1)</td></tr>
+          <tr><td>لمبة الحالة</td><td>Built-in LED</td><td><span class="badge">GPIO 2</span></td><td>تضيء عند الإنذار أو العطل أو الطوارئ</td></tr>
+        </tbody>
+      </table>
+
+      <div class="note-box">
+        <strong>ملاحظة حماية مهمة جداً:</strong> مخرج <code>AO</code> في حساس MQ قد يصل إلى 5 فولت، بينما مدخل <code>GPIO 34</code> في ESP32 يتحمل 3.3 فولت فقط. وصّل مقاومة <code>10kΩ</code> بين <code>AO</code> و<code>GPIO 34</code>، ومقاومة <code>20kΩ</code> بين <code>GPIO 34</code> و<code>GND</code>.
+      </div>
+    </section>
+
+    <!-- ===================== ENGLISH REPORT ===================== -->
+    <section class="section en">
+      <h2>Second: Complete Technical Report (English)</h2>
+      <p>
+        <strong>HomeSaver AI</strong> is an intelligent ESP32-based smart home gas protection system combining real-time autonomous hardware safety (MQ gas sensor, relay exhaust fan, servo-actuated fan window shutter, and active buzzer) with a Mindnest-inspired responsive web dashboard and a 100% local bilingual AI Copilot (Arabic &amp; English).
+      </p>
+
+      <h3>1. Software &amp; AI Intelligence Highlights (Zero Extra Hardware Cost)</h3>
+      <div class="grid">
+        <div class="card">
+          <strong>Private Local AI Copilot (Chat &amp; Voice)</strong>
+          <span>Runs completely offline on the user's PC with natural Arabic/English understanding and direct hardware execution (Fan, Servo Window, Buzzer, Calibration, Profiles).</span>
+        </div>
+        <div class="card">
+          <strong>In-Chat Daily Analytics &amp; Live Graphs</strong>
+          <span>Ask for today's summary or peak gas time and HomeSaver AI computes sample count, average, peak timestamp, alarm count, and renders a live canvas graph inside the chat bubble.</span>
+        </div>
+        <div class="card">
+          <strong>Synced Fan + Servo Window Automation</strong>
+          <span>In AUTO mode, gas detection automatically opens the servo window shutter (90°) and activates the exhaust fan, then closes the shutter (0°) once air returns to safe levels.</span>
+        </div>
+        <div class="card">
+          <strong>Predictive Time-to-Alarm &amp; Safety Score</strong>
+          <span>Calculates gas rate-of-rise (ADC/s), live safety score (0–100), and estimated seconds before threshold breach.</span>
+        </div>
+        <div class="card">
+          <strong>Dual Wireless BLE + USB Web Serial</strong>
+          <span>Connect wirelessly via Chrome/Edge Web Bluetooth or plug-and-play USB Serial (115200 baud). Displays strictly real readings (0 ADC when hardware is offline).</span>
+        </div>
+        <div class="card">
+          <strong>Persistent History, CSV &amp; Printable Reports</strong>
+          <span>Logs timestamped ADC, PPM, % LEL, Fan/Window state, and exports one-click CSV spreadsheets or printable PDF reports, plus a safe Demo Leak Simulator for presentations.</span>
+        </div>
+      </div>
+
+      <h3>2. Hardware Pinout &amp; Wiring Specification</h3>
+      <table>
+        <thead>
+          <tr><th>Component</th><th>Module Pin</th><th>ESP32 Pin</th><th>Technical Notes</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>MQ-2 / MQ-5 / MQ-6 Gas Sensor</td><td>AO (Analog Out)</td><td><span class="badge">GPIO 34</span></td><td>Connect through 10k / 20k voltage divider (5V to 3.3V safe)</td></tr>
+          <tr><td>Exhaust Fan Relay Module</td><td>IN</td><td><span class="badge">GPIO 26</span></td><td>Active-LOW relay (RELAY_ACTIVE_LOW = true)</td></tr>
+          <tr><td>Servo Motor (Fan Window)</td><td>Signal (Orange/Yellow)</td><td><span class="badge">GPIO 27</span></td><td>50Hz LEDC PWM (no external library); 0° Closed, 90° Open; 5V + Common GND</td></tr>
+          <tr><td>Active Buzzer</td><td>+ / -</td><td><span class="badge">GPIO 25</span></td><td>Pulsing alarm or remote self-test beep</td></tr>
+          <tr><td>DHT11 Temperature &amp; Humidity Sensor</td><td>DATA</td><td><span class="badge">GPIO 14</span></td><td>Ambient temperature &amp; humidity (high-temp alert &ge;45°C; not a certified fire detector)</td></tr>
+          <tr><td>LDR Ambient Light Sensor</td><td>AO (Analog Out)</td><td><span class="badge">GPIO 35</span></td><td>Ambient light intensity via ADC1</td></tr>
+          <tr><td>Status LED</td><td>Built-in</td><td><span class="badge">GPIO 2</span></td><td>Indicates active gas alarm, equipment fault, or emergency lockdown</td></tr>
+        </tbody>
+      </table>
+
+      <h3>3. Supported BLE / USB / AI Commands</h3>
+      <p style="font-size:13.5px;color:var(--muted)">
+        <code>FAN:ON</code>, <code>FAN:OFF</code>, <code>FAN:AUTO</code>,
+        <code>WINDOW:OPEN</code>, <code>WINDOW:CLOSE</code>, <code>WINDOW:AUTO</code>,
+        <code>BUZZER:TEST</code>, <code>BUZZER:MUTE</code>,
+        <code>THRESH:1500</code>, <code>CALIBRATE</code>,
+        <code>EMERGENCY:ON</code>, <code>EMERGENCY:OFF</code>, <code>ACK_ALARM</code>, <code>RESET</code> (safety-critical commands during active alarm require explicit <code>CONFIRM:</code> prefix).
+      </p>
+      <div class="note-box">
+        <strong>Prototype &amp; Connectivity Notice:</strong> HomeSaver AI is an academic engineering prototype and is <strong>not</strong> a UL 1484 / EN 50194 certified life-safety gas or fire detector. Core sensing, local actuation, and Ollama AI run locally; remote push notifications (Web Push / ntfy) and external Cloudflare Tunnel access require internet connectivity.
+      </div>
+
+      <h3>4. Live Demo Flow for Doctors (2 Minutes)</h3>
+      <p style="font-size:13.5px;color:var(--muted)">
+        1. Launch <code>START_DASHBOARD.bat</code> (opens dashboard automatically).<br />
+        2. Connect ESP32 via <strong>Bluetooth</strong> (or click <strong>Simulate Gas Leak</strong> for a safe live demo).<br />
+        3. Watch the real-time gas wave rise, servo window open automatically to 90°, exhaust fan turn ON, and alarm pulse.<br />
+        4. Open the <strong>HomeSaver AI</strong> popup window, say or type <em>"افتح الشباك" / "إحصائيات النهاردة ورسم بياني"</em>, and show the live graph drawn inside the chat.
+      </p>
+    </section>
+  </div>
+</body>
+</html>

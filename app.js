@@ -1,0 +1,4382 @@
+/* =====================================================================
+   HomeSaver AI — Smart Gas Safety Dashboard Controller
+   - Zero-when-disconnected real telemetry (ESP32 BLE + USB Web Serial)
+   - Exhaust Fan + Servo Motor Fan Window Shutter (AUTO synced)
+   - Ultra-simple Popup AI Window (Chat + In-Chat Live Charts + Voice Call)
+   - Custom Profile Photo Upload (saved locally)
+   ===================================================================== */
+
+const BLE_SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+const BLE_TELEMETRY_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+const BLE_COMMAND_UUID = "1c95d5e3-d8f7-413a-bf3d-7a2e5d7be87e";
+
+const PROFILES = {
+  kitchen: { label: "Kitchen", thresh: 1650 },
+  sleep: { label: "Night Sleep", thresh: 1100 },
+  away: { label: "Away Guard", thresh: 1250 },
+};
+
+const STORAGE_SESSIONS = "homesaver_ai_sessions_v3";
+const STORAGE_HISTORY = "homesaver_gas_history_v2";
+const STORAGE_AVATAR = "homesaver_user_avatar_v1";
+const STORAGE_NTFY = "homesaver_ntfy_topic_v1";
+
+const state = {
+  bleDevice: null,
+  bleCmdChar: null,
+  bleConnected: false,
+  bleManualDisconnect: false,
+
+  usbPort: null,
+  usbWriter: null,
+  usbReader: null,
+  usbConnected: false,
+  usbHealthTimer: null,
+  lastPacketAt: 0,
+
+  remoteSynced: false,
+  remoteSource: "",
+  ws: null,
+  wsConnected: false,
+  wsPeers: 1,
+  wsReconnectTimer: null,
+  wakeLock: null,
+  ntfyTopic: "",
+  deferredInstallPrompt: null,
+  alertDismissedUntil: 0,
+  lastNotifAt: 0,
+  lastNtfyAt: 0,
+  lanUrl: "",
+  weather: null,
+  weatherGreeting: null,
+
+  simEnabled: false,
+  simTarget: 420,
+  simSpike: 0,
+  liveDemoActive: false,
+  liveDemoLevel: 0,
+  autoGuard: true,
+  webBeep: true,
+  activeProfile: "kitchen",
+
+  // Real telemetry (0 when ESP32 disconnected)
+  gas: 0,
+  base: 0,
+  thresh: 1500,
+  thOff: 1300,
+  seq: 0,
+  ppm: 0,
+  lel: 0,
+  slope: 0,
+  peak: 0,
+  safetyScore: 0,
+  fanMode: "AUTO",
+  fanOn: false,
+  relayLow: true,
+  windowMode: "AUTO",
+  windowOpen: false,
+  buzzerOn: false,
+  buzzerMuted: false,
+  emergency: false,
+  alarm: false,
+  preAlarm: false,
+  fault: false,
+  alertAcked: false,
+  tempC: 0,
+  humidity: 0,
+  dhtOk: false,
+  lightPct: 0,
+  lightState: "Dark",
+  lightRaw: 0,
+  heatAlert: false,
+  warmingUp: false,
+  gasHealth: "OK",
+  dhtHealth: "DISCONNECTED",
+  ldrHealth: "OK",
+
+  streamPoints: Array(44).fill(0),
+  history: [],
+  logs: [],
+  lastHistorySave: 0,
+
+  aiOnline: false,
+  aiMode: "chat",
+  sessions: [],
+  activeSessionId: null,
+};
+
+const callState = {
+  active: false,
+  pillOpen: false,
+  phase: "IDLE",
+  lang: "ar-EG",
+  ttsEnabled: true,
+  recognition: null,
+  restartTimer: null,
+  ttsWatchdog: null,
+  speakGen: 0,
+  voices: [],
+  currentAudio: null,
+  currentAudioUrl: null,
+  micStream: null,
+  audioCtx: null,
+  micAnalyser: null,
+  ttsAnalyser: null,
+  rafId: null,
+  smoothLevel: 0,
+  bargeHits: 0,
+  speakStartedAt: 0,
+};
+
+let audioCtx = null;
+let lastBeepAt = 0;
+
+/* ==================== HELPERS ==================== */
+const $ = (id) => document.getElementById(id);
+const apiFetch = (url, opts) => (window.HomeSaverAuth ? window.HomeSaverAuth.authFetch(url, opts) : fetch(url, opts));
+
+function getUserName() {
+  try {
+    return (localStorage.getItem("homesaver_user_name") || "HomeSaver User").trim() || "HomeSaver User";
+  } catch (_) {
+    return "HomeSaver User";
+  }
+}
+
+function isLocalLiveSource() {
+  // Demo Sim is isolated locally and NEVER pushed as live hardware telemetry (fixes H-05)
+  return state.bleConnected || state.usbConnected;
+}
+
+function isLiveSource() {
+  return isLocalLiveSource() || state.simEnabled || state.remoteSynced;
+}
+
+function activeSourceLabel() {
+  if (state.bleConnected) return "ESP32 BLE";
+  if (state.usbConnected) return "ESP32 USB";
+  if (state.simEnabled) return "Demo Sim";
+  if (state.remoteSynced) return `Phone Sync (${state.remoteSource || "PC"})`;
+  return "Disconnected";
+}
+
+function nowTime() {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function logEvent(tag, msg) {
+  const entry = { time: nowTime(), tag, msg };
+  state.logs.unshift(entry);
+  if (state.logs.length > 40) state.logs.pop();
+  renderLogs();
+  appendTerminal(`[${entry.time}] [${tag}] ${msg}`);
+}
+
+function appendTerminal(line) {
+  const term = $("bleTerminal");
+  if (!term) return;
+  const div = document.createElement("div");
+  div.textContent = line;
+  term.appendChild(div);
+  while (term.children.length > 120) term.removeChild(term.firstChild);
+  term.scrollTop = term.scrollHeight;
+}
+
+function renderLogs() {
+  const box = $("homeLogList");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!state.logs.length) {
+    box.innerHTML = '<div class="log-item"><span>Waiting for ESP32 connection or activity...</span><span class="log-tag">IDLE</span></div>';
+    return;
+  }
+  state.logs.slice(0, 12).forEach((l) => {
+    const cls = l.tag === "AI" ? "ai" : l.tag === "BLE" || l.tag === "USB" ? "ble" : l.tag === "ALARM" ? "alarm" : "";
+    const row = document.createElement("div");
+    row.className = "log-item";
+    row.innerHTML = `<span>${escapeHtml(l.msg)}</span><span class="log-tag ${cls}">${escapeHtml(l.tag)} • ${l.time}</span>`;
+    box.appendChild(row);
+  });
+}
+
+function unlockAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (_) {}
+}
+
+function playWebBeep(freq = 920, dur = 0.14) {
+  if (!state.webBeep) return;
+  const now = Date.now();
+  if (now - lastBeepAt < 620) return;
+  lastBeepAt = now;
+  try {
+    unlockAudio();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + dur);
+  } catch (_) {}
+}
+
+function playEmergencySirenPulse() {
+  if (!state.webBeep) return;
+  const now = Date.now();
+  if (now - lastBeepAt < 760) return;
+  lastBeepAt = now;
+  try {
+    unlockAudio();
+    const t0 = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(880, t0);
+    osc.frequency.linearRampToValueAtTime(1420, t0 + 0.28);
+    osc.frequency.linearRampToValueAtTime(860, t0 + 0.58);
+    gain.gain.setValueAtTime(0.001, t0);
+    gain.gain.linearRampToValueAtTime(0.32, t0 + 0.04);
+    gain.gain.setValueAtTime(0.30, t0 + 0.52);
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.62);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(t0);
+    osc.stop(t0 + 0.64);
+  } catch (_) {}
+}
+
+function sendNativePhoneNotification(title, body) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const opts = {
+    body,
+    vibrate: [450, 150, 450, 150, 700],
+    tag: "homesaver-gas-alarm",
+    renotify: true,
+    requireInteraction: true,
+  };
+  if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+    navigator.serviceWorker.ready.then((reg) => reg.showNotification(title, opts)).catch(() => {
+      try { new Notification(title, opts); } catch (_) {}
+    });
+  } else {
+    try { new Notification(title, opts); } catch (_) {}
+  }
+}
+
+async function sendNtfyBackgroundAlert(title, message, isTest = false) {
+  const topic = (state.ntfyTopic || "").trim();
+  if (!topic) return false;
+  const now = Date.now();
+  if (!isTest && now - state.lastNtfyAt < 25000) return false;
+  state.lastNtfyAt = now;
+  try {
+    const res = await apiFetch("/api/notify/ntfy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic, title, message, priority: "urgent" }),
+    });
+    const data = await res.json();
+    return Boolean(data.ok);
+  } catch (_) {
+    return false;
+  }
+}
+
+function triggerStrongPhoneAlert(isTest = false) {
+  playEmergencySirenPulse();
+  if (isTest) {
+    setTimeout(() => playEmergencySirenPulse(), 750);
+    setTimeout(() => playEmergencySirenPulse(), 1500);
+  }
+  if (navigator.vibrate) {
+    try { navigator.vibrate([500, 150, 500, 150, 750]); } catch (_) {}
+  }
+
+  const now = Date.now();
+  const adcVal = isTest ? Math.max(1850, Math.round(state.gas)) : Math.round(state.gas);
+  const ppmVal = isTest ? Math.max(680, state.ppm) : state.ppm;
+
+  const isHeatOnly = !isTest && state.heatAlert && state.gas < state.thresh;
+  if (isTest || now > state.alertDismissedUntil) {
+    const ov = $("emergencyAlertOverlay");
+    if (ov) {
+      const titleEl = ov.querySelector(".emergency-title");
+      if (titleEl) titleEl.textContent = isHeatOnly ? "HIGH HEAT / FIRE ALERT" : "GAS LEAK ALERT";
+      $("emergGasVal").textContent = isHeatOnly ? `${Number(state.tempC).toFixed(1)}°C` : `${adcVal} ADC`;
+      $("emergGasSub").textContent = isTest
+        ? "Test alert active — dual-tone siren, vibration, and mobile alarm screen verified."
+        : isHeatOnly
+          ? `Dangerous temperature (${Number(state.tempC).toFixed(1)}°C) detected on DHT11. Check for fire or overheating immediately.`
+          : `Detected ~${ppmVal} ppm (${state.lel.toFixed(1)}% LEL). Open window, run fan, and check gas source immediately.`;
+      ov.classList.add("open");
+    }
+  }
+
+  if (isTest || now - state.lastNotifAt >= 12000) {
+    state.lastNotifAt = now;
+    const title = isTest
+      ? "HomeSaver AI — Test Alarm"
+      : isHeatOnly
+        ? `HIGH HEAT ALERT (${Number(state.tempC).toFixed(1)}°C)`
+        : `GAS LEAK ALERT (${adcVal} ADC)`;
+    const body = isTest
+      ? "Phone notifications and siren are working properly."
+      : isHeatOnly
+        ? `Danger! Room temperature reached ${Number(state.tempC).toFixed(1)}°C. Check for fire or overheating immediately.`
+        : `Danger! Gas reached ${adcVal} ADC (~${ppmVal} ppm). Fan & Window protection triggered.`;
+    sendNativePhoneNotification(title, body);
+    if (!isTest && state.ntfyTopic) sendNtfyBackgroundAlert(title, body, false);
+  }
+}
+
+function hideEmergencyOverlay(snoozeMs = 20000) {
+  const ov = $("emergencyAlertOverlay");
+  if (ov) ov.classList.remove("open");
+  state.alertDismissedUntil = Date.now() + snoozeMs;
+  if (navigator.vibrate) { try { navigator.vibrate(0); } catch (_) {} }
+}
+
+/* ==================== CUSTOM USER PROFILE PHOTO ==================== */
+function loadAvatar() {
+  try {
+    const saved = localStorage.getItem(STORAGE_AVATAR);
+    if (saved) renderAvatar(saved);
+  } catch (_) {}
+}
+
+function renderAvatar(dataUrl) {
+  const box = $("userAvatar");
+  if (!box) return;
+  const safeDataUrl = typeof dataUrl === "string" && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(dataUrl) ? dataUrl : "";
+  if (safeDataUrl) {
+    box.textContent = "";
+    const img = document.createElement("img");
+    img.src = safeDataUrl;
+    img.alt = getUserName();
+    box.appendChild(img);
+  } else {
+    box.textContent = (getUserName()[0] || "H").toUpperCase();
+  }
+}
+
+/* ==================== NAVIGATION & POPUP AI WINDOW ==================== */
+function openAiWindow(mode = "chat") {
+  const modal = $("aiWindowModal");
+  if (modal) modal.classList.add("open");
+  setAiWindowMode(mode);
+  renderSessions();
+  renderActiveChat();
+  setTimeout(() => {
+    const inp = $("chatInput");
+    if (mode === "chat" && inp) inp.focus();
+  }, 80);
+}
+
+function closeAiWindow() {
+  const modal = $("aiWindowModal");
+  if (modal) modal.classList.remove("open");
+  if (callState.active) stopVoiceCall(false);
+}
+
+function updateMobileDockIndicator(viewId) {
+  const ind = $("mNavIndicator");
+  const dock = $("mobileDock");
+  if (!ind || !dock) return;
+  const btn = dock.querySelector(`.m-nav-btn[data-view="${viewId}"]`) || dock.querySelector(".m-nav-btn.active");
+  if (!btn || btn.classList.contains("m-nav-center")) return;
+  const w = btn.offsetWidth;
+  const x = btn.offsetLeft;
+  if (w > 0) {
+    ind.style.width = `${w}px`;
+    ind.style.transform = `translateX(${x}px)`;
+  }
+}
+
+function switchView(viewId) {
+  if (navigator.vibrate) { try { navigator.vibrate(10); } catch (_) {} }
+  if (viewId === "view-copilot") {
+    toggleVoicePill();
+    return;
+  }
+  closeAiWindow();
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === viewId));
+  document.querySelectorAll(".nav-btn, .m-nav-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === viewId);
+  });
+  updateMobileDockIndicator(viewId);
+
+  if (viewId === "view-logs") {
+    renderHistoryView();
+  } else if (viewId === "view-home") {
+    drawHeroWave();
+    drawStreamChart("gasChart", state.streamPoints);
+  }
+}
+
+/* ==================== ESP32 COMMAND DISPATCH ==================== */
+function isSafetyCriticalDuringAlarm(cmd) {
+  const base = cmd.startsWith("CONFIRM:") ? cmd.slice(8) : cmd;
+  return (["FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF", "RESET", "EMERGENCY:OFF", "CALIBRATE"].includes(base) || base.startsWith("THRESH:"));
+}
+
+async function sendCommand(cmd) {
+  let clean = String(cmd || "").trim().toUpperCase();
+  if (!clean || clean === "SHOW_CHART") return;
+
+  let confirmed = clean.startsWith("CONFIRM:");
+  if ((state.alarm || state.emergency) && isSafetyCriticalDuringAlarm(clean) && !confirmed) {
+    const ok = window.confirm(
+      `SAFETY INTERLOCK ACTIVE: An alarm or emergency is currently active.\n\nAre you sure the area is safe and you want to execute "${clean}"?`
+    );
+    if (!ok) {
+      logEvent("SAFETY", `Cancelled ${clean} during active alarm`);
+      return;
+    }
+    confirmed = true;
+    clean = `CONFIRM:${clean}`;
+  }
+
+  if (state.bleConnected && state.bleCmdChar) {
+    try {
+      await state.bleCmdChar.writeValue(new TextEncoder().encode(clean));
+      logEvent("BLE", `Sent: ${clean}`);
+    } catch (e) {
+      logEvent("BLE", `Write failed: ${e.message}`);
+    }
+  } else if (state.usbConnected && state.usbWriter) {
+    try {
+      await state.usbWriter.write(new TextEncoder().encode(clean + "\n"));
+      logEvent("USB", `Sent: ${clean}`);
+    } catch (e) {
+      logEvent("USB", `Serial write failed: ${e.message}`);
+    }
+  } else if (state.remoteSynced) {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      try {
+        state.ws.send(JSON.stringify({ type: "command", cmd: clean, confirmed }));
+        logEvent("WS", `Instant command: ${clean}`);
+        announceHeroCommand(clean);
+        return;
+      } catch (_) {}
+    }
+    try {
+      const res = await apiFetch("/api/sync/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cmd: clean, confirmed }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        logEvent("SAFETY", `Rejected ${clean}: ${errData.error || res.status}`);
+        return;
+      }
+      logEvent("SYNC", `Sent to PC: ${clean}`);
+      announceHeroCommand(clean);
+    } catch (_) {}
+  } else if (state.simEnabled) {
+    applyLocalCommand(clean.startsWith("CONFIRM:") ? clean.slice(8) : clean);
+  } else {
+    logEvent("INFO", `ESP32 offline — cannot execute ${clean}`);
+    typeHeroMessage("ESP32 is not connected — connect via Bluetooth or USB in Settings & Hub (or enable Demo Sim).", true, false);
+    return;
+  }
+  announceHeroCommand(clean);
+}
+
+function applyLocalCommand(cmd) {
+  if (cmd === "FAN:ON") { state.fanMode = "ON"; state.fanOn = true; if (state.windowMode === "AUTO") state.windowOpen = true; }
+  else if (cmd === "FAN:OFF") { state.fanMode = "OFF"; state.fanOn = false; if (state.windowMode === "AUTO" && !state.alarm) state.windowOpen = false; }
+  else if (cmd === "FAN:AUTO") { state.fanMode = "AUTO"; }
+  else if (cmd === "WINDOW:OPEN") { state.windowMode = "OPEN"; state.windowOpen = true; }
+  else if (cmd === "WINDOW:CLOSE") { state.windowMode = "CLOSE"; state.windowOpen = false; }
+  else if (cmd === "WINDOW:AUTO") { state.windowMode = "AUTO"; state.windowOpen = state.alarm || state.fanOn; }
+  else if (cmd === "BUZZER:ON") { state.buzzerMuted = false; state.buzzerOn = true; playWebBeep(1100, 0.22); }
+  else if (cmd === "BUZZER:OFF") { state.buzzerMuted = false; state.buzzerOn = false; }
+  else if (cmd === "BUZZER:MUTE" || cmd === "MUTE") { state.buzzerMuted = true; state.buzzerOn = false; }
+  else if (cmd === "ACK_ALARM") { state.buzzerMuted = true; state.buzzerOn = false; }
+  else if (cmd === "RELAY:FLIP") { state.relayLow = !state.relayLow; }
+  else if (cmd === "RELAY:LOW") { state.relayLow = true; }
+  else if (cmd === "RELAY:HIGH") { state.relayLow = false; }
+  else if (cmd === "BUZZER:TEST" || cmd === "TEST_BEEP" || cmd === "TEST_BUZZER") { playWebBeep(1100, 0.22); }
+  else if (cmd === "TEST_FAN") { state.fanOn = true; setTimeout(() => { if (!state.alarm && state.fanMode !== "ON") { state.fanOn = false; updateUI(); } }, 2000); }
+  else if (cmd === "TEST_SERVO") { state.windowOpen = true; setTimeout(() => { if (!state.alarm && state.windowMode !== "OPEN") { state.windowOpen = false; updateUI(); } }, 1500); }
+  else if (cmd === "HARDWARE_TEST") { playWebBeep(1100, 0.22); state.fanOn = true; state.windowOpen = true; setTimeout(() => { if (!state.alarm && state.fanMode !== "ON") state.fanOn = false; if (!state.alarm && state.windowMode !== "OPEN") state.windowOpen = false; updateUI(); }, 2500); }
+  else if (cmd === "EMERGENCY:ON" || cmd === "EMERGENCY") { state.emergency = true; state.fanMode = "ON"; state.fanOn = true; state.windowMode = "OPEN"; state.windowOpen = true; state.buzzerOn = true; }
+  else if (cmd === "EMERGENCY:OFF") { state.emergency = false; state.fanMode = "AUTO"; state.windowMode = "AUTO"; state.buzzerOn = false; }
+  else if (cmd === "CALIBRATE") { state.base = isLiveSource() ? Math.round(state.gas) : 0; }
+  else if (cmd === "RESET") { state.emergency = false; state.heatAlert = false; state.preAlarm = false; state.buzzerMuted = false; state.buzzerOn = false; state.fanMode = "AUTO"; state.windowMode = "AUTO"; state.peak = isLiveSource() ? state.gas : 0; }
+  else if (cmd.startsWith("THRESH:")) {
+    const v = parseInt(cmd.split(":")[1], 10);
+    if (!Number.isNaN(v)) {
+      state.thresh = Math.max(400, Math.min(2500, v));
+      state.thOff = Math.max(300, state.thresh - 200);
+      if ($("threshSlider")) $("threshSlider").value = state.thresh;
+      if ($("sliderThreshLabel")) $("sliderThreshLabel").textContent = state.thresh;
+    }
+  }
+  logEvent(state.simEnabled ? "SIM" : "SYS", `Applied: ${cmd}`);
+  updateUI();
+}
+
+/* ==================== WEB BLUETOOTH ==================== */
+function setSmartStatus(badgeText, hintText, fixLabel = null, fixHandler = null) {
+  const badge = $("hubLinkBadge");
+  const hint = $("smartConnectHint");
+  const fixBtn = $("smartFixActionBtn");
+  if (badge && badgeText) badge.textContent = badgeText;
+  if (hint && hintText) hint.textContent = hintText;
+  if (fixBtn) {
+    if (fixLabel && fixHandler) {
+      fixBtn.textContent = fixLabel;
+      fixBtn.onclick = fixHandler;
+      fixBtn.style.display = "inline-flex";
+    } else {
+      fixBtn.style.display = "none";
+      fixBtn.onclick = null;
+    }
+  }
+}
+
+function highlightFirmwareCard() {
+  const card = $("firmwareInstallerCard");
+  if (!card) return;
+  card.classList.add("panel-highlight");
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  setTimeout(() => card.classList.remove("panel-highlight"), 3200);
+}
+
+async function connectBleDevice(device) {
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+  const telemChar = await service.getCharacteristic(BLE_TELEMETRY_UUID);
+  state.bleCmdChar = await service.getCharacteristic(BLE_COMMAND_UUID);
+
+  await telemChar.startNotifications();
+  telemChar.addEventListener("characteristicvaluechanged", (ev) => {
+    handleTelemetryPacket(new TextDecoder().decode(ev.target.value));
+  });
+
+  state.bleConnected = true;
+  state.bleManualDisconnect = false;
+  state.simEnabled = false;
+  logEvent("BLE", `Connected to ${device.name || "HomeSaver-ESP32"}`);
+  setSmartStatus("BLE Live", `Connected wirelessly to ${device.name || "HomeSaver-ESP32"} — streaming live telemetry.`);
+  updateUI();
+}
+
+async function toggleBluetooth() {
+  if (state.bleConnected && state.bleDevice) {
+    state.bleManualDisconnect = true;
+    state.bleDevice.gatt.disconnect();
+    return;
+  }
+  if (!navigator.bluetooth) {
+    logEvent("BLE", "Web Bluetooth requires Chrome or Edge on localhost/HTTPS.");
+    setSmartStatus("Unsupported", "Web Bluetooth requires Chrome or Edge over HTTPS or localhost.");
+    return;
+  }
+  try {
+    logEvent("BLE", "Scanning for HomeSaver-ESP32...");
+    setSmartStatus("Scanning...", "Select HomeSaver-ESP32 in the Bluetooth popup.");
+    const device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: "HomeSaver" }, { services: [BLE_SERVICE_UUID] }],
+      optionalServices: [BLE_SERVICE_UUID],
+    });
+    state.bleDevice = device;
+    device.addEventListener("gattserverdisconnected", onBleDisconnected);
+    await connectBleDevice(device);
+  } catch (e) {
+    if (e.name !== "NotFoundError") {
+      logEvent("BLE", `Connect error: ${e.message}`);
+      setSmartStatus("BLE Error", `Bluetooth issue: ${e.message}. Make sure ESP32 is powered on and nearby.`);
+    }
+  }
+}
+
+function onBleDisconnected() {
+  state.bleConnected = false;
+  state.bleCmdChar = null;
+  logEvent("BLE", "ESP32 Bluetooth disconnected");
+  if (!isLiveSource()) resetToZero();
+  updateUI();
+  if (!state.bleManualDisconnect && state.bleDevice && !state.usbConnected) {
+    setSmartStatus("Reconnecting", "Bluetooth link dropped — attempting automatic reconnect...");
+    setTimeout(async () => {
+      if (state.bleConnected || state.usbConnected || !state.bleDevice) return;
+      try {
+        await connectBleDevice(state.bleDevice);
+        logEvent("BLE", "Auto-reconnected to ESP32");
+      } catch (_) {
+        setSmartStatus("Disconnected", "ESP32 Bluetooth disconnected. Click Smart Auto-Connect to reconnect.");
+      }
+    }, 2000);
+  }
+}
+
+/* ==================== USB WEB SERIAL (SELF-HEALING) ==================== */
+async function disconnectUsbSerial(silent = false) {
+  if (state.usbHealthTimer) {
+    clearTimeout(state.usbHealthTimer);
+    state.usbHealthTimer = null;
+  }
+  try {
+    if (state.usbReader) await state.usbReader.cancel();
+  } catch (_) {}
+  try {
+    if (state.usbWriter) state.usbWriter.releaseLock();
+  } catch (_) {}
+  try {
+    if (state.usbPort) await state.usbPort.close();
+  } catch (_) {}
+  state.usbConnected = false;
+  state.usbPort = null;
+  state.usbWriter = null;
+  state.usbReader = null;
+  if (!silent) {
+    logEvent("USB", "USB Serial disconnected");
+    if (!isLiveSource()) resetToZero();
+    updateUI();
+  }
+}
+
+async function resetEsp32ViaSerial(port) {
+  if (!port || typeof port.setSignals !== "function") return;
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await new Promise((r) => setTimeout(r, 120));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    logEvent("USB", "Auto-healer: sent soft reset pulse to ESP32");
+  } catch (_) {}
+}
+
+function verifyUsbTelemetryHealth(port, connectTs) {
+  if (state.usbHealthTimer) clearTimeout(state.usbHealthTimer);
+  state.usbHealthTimer = setTimeout(async () => {
+    if (!state.usbConnected || state.usbPort !== port) return;
+    if (state.lastPacketAt >= connectTs) return;
+    setSmartStatus("Auto-Fixing", "ESP32 connected on USB but silent — sending automatic soft reset...");
+    await resetEsp32ViaSerial(port);
+    state.usbHealthTimer = setTimeout(async () => {
+      if (!state.usbConnected || state.usbPort !== port) return;
+      if (state.lastPacketAt >= connectTs) return;
+      logEvent("USB", "No HomeSaver telemetry received — releasing port for 1-Click Firmware Installer");
+      await disconnectUsbSerial(false);
+      highlightFirmwareCard();
+      setSmartStatus(
+        "Needs Firmware",
+        "ESP32 responded on USB, but HomeSaver firmware is missing or outdated. Port released automatically — click Install Firmware Now.",
+        "Install Firmware Now",
+        () => {
+          highlightFirmwareCard();
+          const btn = document.querySelector("#espFirmwareInstallBtn button[slot='activate']");
+          if (btn) btn.click();
+        }
+      );
+    }, 3500);
+  }, 3500);
+}
+
+async function openUsbPort(port) {
+  try {
+    await port.open({ baudRate: 115200 });
+  } catch (e) {
+    if (e.name === "InvalidStateError") {
+      try { await port.close(); } catch (_) {}
+      await new Promise((r) => setTimeout(r, 180));
+      await port.open({ baudRate: 115200 });
+    } else {
+      throw e;
+    }
+  }
+  const connectTs = Date.now();
+  state.usbPort = port;
+  state.usbWriter = port.writable.getWriter();
+  state.usbConnected = true;
+  state.simEnabled = false;
+  logEvent("USB", "Connected via USB Serial (115200 baud)");
+  setSmartStatus("Verifying...", "USB port opened at 115200 baud — verifying live ESP32 telemetry...");
+  updateUI();
+  readUsbLoop(port);
+  verifyUsbTelemetryHealth(port, connectTs);
+  return true;
+}
+
+async function toggleUsbSerial() {
+  if (state.usbConnected) {
+    await disconnectUsbSerial(false);
+    setSmartStatus("Ready", "USB disconnected. Click Smart Auto-Connect anytime to reconnect.");
+    return;
+  }
+  if (!("serial" in navigator)) {
+    setSmartStatus("No USB API", "USB Serial requires Desktop Chrome or Edge. Use BLE on mobile.");
+    return;
+  }
+  try {
+    const port = await navigator.serial.requestPort();
+    await openUsbPort(port);
+  } catch (e) {
+    if (e.name === "NotFoundError") {
+      highlightFirmwareCard();
+      setSmartStatus(
+        "No Port Selected",
+        "No USB COM port selected. If ESP32 did not appear, install the CP2102 or CH340 driver below, or connect wirelessly via BLE.",
+        navigator.bluetooth ? "Try Wireless BLE" : null,
+        navigator.bluetooth ? () => toggleBluetooth() : null
+      );
+    } else if (e.name === "NetworkError") {
+      logEvent("USB", "Port busy (in use by another app or tab)");
+      setSmartStatus(
+        "Port Busy",
+        "COM port is busy in another app or tab. Close Arduino IDE / Serial Monitor or other HomeSaver tabs, then click Smart Auto-Connect again."
+      );
+    } else {
+      logEvent("USB", `Serial error: ${e.message}`);
+      setSmartStatus("USB Error", `USB connection failed: ${e.message}`);
+    }
+  }
+}
+
+async function readUsbLoop(port) {
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable).catch(() => {});
+  const reader = decoder.readable.getReader();
+  state.usbReader = reader;
+  let buffer = "";
+  try {
+    while (state.usbConnected) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      lines.forEach((line) => handleTelemetryPacket(line.trim()));
+    }
+  } catch (_) {
+    if (state.usbConnected && state.usbPort === port) {
+      await disconnectUsbSerial(false);
+      setSmartStatus("Unplugged", "ESP32 USB cable was disconnected. Plug it back in to auto-reconnect.");
+    }
+  }
+}
+
+async function runSmartConnect() {
+  if (!window.isSecureContext) {
+    setSmartStatus("HTTPS Needed", "USB and Bluetooth require HTTPS or localhost. Open the Cloudflare HTTPS link or http://localhost:8080.");
+    return;
+  }
+  if (!navigator.serial && !navigator.bluetooth) {
+    setSmartStatus("Unsupported", "This browser does not support USB or Bluetooth. Open this link in Desktop Chrome or Edge (or Android Chrome for BLE).");
+    return;
+  }
+  if (state.bleConnected || state.usbConnected) {
+    const age = Date.now() - (state.lastPacketAt || 0);
+    if (state.usbConnected && state.usbPort && age > 8000) {
+      setSmartStatus("Auto-Fixing", "ESP32 stream paused — sending automatic soft reset...");
+      await resetEsp32ViaSerial(state.usbPort);
+      verifyUsbTelemetryHealth(state.usbPort, Date.now());
+      return;
+    }
+    setSmartStatus("Live & Healthy", `Already connected and streaming live via ${activeSourceLabel()}.`);
+    return;
+  }
+
+  setSmartStatus("Scanning...", "Checking server USB bridge and paired ESP32 ports automatically...");
+
+  try {
+    const sr = await apiFetch("/api/serial/status");
+    if (sr.ok) {
+      const sd = await sr.json();
+      if (sd && sd.connected) {
+        setSmartStatus("Live & Healthy", `Connected automatically via Server USB Bridge (${sd.port || "COM"}). No manual browser pairing needed.`);
+        logEvent("BRIDGE", `Server Auto-Bridge active on ${sd.port || "COM"}`);
+        return;
+      }
+    }
+  } catch (_) {}
+
+  if (navigator.serial) {
+    try {
+      const savedPorts = await navigator.serial.getPorts();
+      if (savedPorts && savedPorts.length) {
+        await openUsbPort(savedPorts[0]);
+        if (state.usbConnected) return;
+      }
+    } catch (e) {
+      if (e.name === "NetworkError") {
+        setSmartStatus("Port Busy", "COM port is locked by another app or tab. Close Arduino IDE or other HomeSaver tabs and click again.");
+        return;
+      }
+    }
+    setSmartStatus("Select USB", "Pick your ESP32 COM port in the browser popup (or cancel to switch to Bluetooth BLE).");
+    await toggleUsbSerial();
+    if (state.usbConnected) return;
+    return;
+  }
+
+  if (navigator.bluetooth) {
+    await toggleBluetooth();
+  }
+}
+
+/* ==================== TELEMETRY ENGINE (REAL ZERO WHEN OFFLINE) ==================== */
+function resetToZero() {
+  state.gas = 0;
+  state.base = 0;
+  state.ppm = 0;
+  state.lel = 0;
+  state.slope = 0;
+  state.peak = 0;
+  state.safetyScore = 0;
+  state.fanOn = false;
+  state.windowOpen = false;
+  state.buzzerOn = false;
+  state.alarm = false;
+  state.preAlarm = false;
+  state.fault = false;
+  state.alertAcked = false;
+  state.emergency = false;
+  state.tempC = 0;
+  state.humidity = 0;
+  state.dhtOk = false;
+  state.lightPct = 0;
+  state.lightState = "Dark";
+  state.lightRaw = 0;
+  state.heatAlert = false;
+  state.warmingUp = false;
+  state.gasHealth = "OK";
+  state.dhtHealth = "DISCONNECTED";
+  state.ldrHealth = "OK";
+  state.streamPoints = Array(44).fill(0);
+}
+
+function handleTelemetryPacket(raw) {
+  if (!raw) return;
+  try {
+    const d = window.HomeSaverMetrics ? window.HomeSaverMetrics.parseCompleteTelemetryJson(raw) : JSON.parse(raw);
+    const firstPacket = !state.lastPacketAt || (Date.now() - state.lastPacketAt) > 6000;
+    const prevTs = state.lastPacketAt || 0;
+    state.lastPacketAt = Date.now();
+    if (firstPacket && (state.usbConnected || state.bleConnected)) {
+      setSmartStatus(state.usbConnected ? "USB Live" : "BLE Live", `Connected & streaming live via ${activeSourceLabel()} — synced to all devices.`);
+    }
+    const prevGas = state.gas;
+    state.gas = Number(d.gas ?? d.adc ?? d.a ?? 0);
+    state.base = Number(d.base ?? d.baseline ?? d.b ?? state.base ?? 420);
+    const thVal = d.thOn ?? d.thresh ?? d.t;
+    if (thVal) {
+      state.thresh = Number(thVal);
+      if ($("threshSlider")) $("threshSlider").value = state.thresh;
+      if ($("sliderThreshLabel")) $("sliderThreshLabel").textContent = state.thresh;
+    }
+    if (d.thOff !== undefined || d.to !== undefined) state.thOff = Number(d.thOff ?? d.to);
+    if (d.seq !== undefined || d.sq !== undefined) state.seq = Number(d.seq ?? d.sq);
+    if (d.fanMode || d.fm) {
+      const fmRaw = String(d.fanMode || d.fm).toUpperCase();
+      state.fanMode = fmRaw === "1" ? "ON" : fmRaw === "0" ? "OFF" : fmRaw === "A" ? "AUTO" : fmRaw;
+    }
+    state.fanOn = Boolean(d.fan ?? d.fanOn ?? d.f);
+    if (d.relayLow !== undefined) state.relayLow = Boolean(d.relayLow);
+    else if (d.rl !== undefined) state.relayLow = Boolean(d.rl);
+    if (d.windowMode || d.wm) {
+      const wmRaw = String(d.windowMode || d.wm).toUpperCase();
+      state.windowMode = wmRaw === "1" ? "OPEN" : wmRaw === "0" ? "CLOSE" : wmRaw === "A" ? "AUTO" : wmRaw;
+    }
+    if (d.window !== undefined || d.w !== undefined) state.windowOpen = Boolean(d.window ?? d.w);
+    state.buzzerOn = Boolean(d.buzzer ?? d.buzzerOn ?? d.bz);
+    state.buzzerMuted = Boolean(d.muted ?? d.m ?? state.buzzerMuted);
+    state.emergency = Boolean(d.emergency ?? d.em);
+    state.fault = Boolean(d.fault ?? d.fl ?? false);
+    state.preAlarm = Boolean(d.preAlarm ?? d.pa ?? false);
+    state.tempC = Number(d.tempC ?? d.tc ?? state.tempC ?? 0);
+    state.humidity = Number(d.humidity ?? d.h ?? state.humidity ?? 0);
+    state.dhtOk = Boolean(d.dhtOk ?? d.do ?? false);
+    state.lightPct = Number(d.lightPct ?? d.lp ?? state.lightPct ?? 0);
+    state.lightState = String(d.lightState || (state.lightPct >= 65 ? "Bright" : state.lightPct >= 25 ? "Dim" : "Dark"));
+    state.lightRaw = Number(d.lightRaw ?? d.lr ?? state.lightRaw ?? 0);
+    state.heatAlert = Boolean(d.heatAlert ?? d.ha ?? false);
+    state.warmingUp = Boolean(d.warmingUp ?? d.warmup ?? d.wu ?? false);
+    if (d.gasHealth !== undefined) state.gasHealth = String(d.gasHealth);
+    else if (d.gh !== undefined) state.gasHealth = Number(d.gh) === 1 ? "GND_OPEN" : Number(d.gh) === 2 ? "DISCONNECTED" : "OK";
+    else state.gasHealth = state.gas >= 4090 ? "GND_OPEN" : state.gas <= 5 ? "DISCONNECTED" : "OK";
+    if (d.dhtHealth !== undefined) state.dhtHealth = String(d.dhtHealth);
+    else if (d.dh !== undefined) state.dhtHealth = Number(d.dh) === 0 ? "OK" : Number(d.dh) === 2 ? "FAULT" : "DISCONNECTED";
+    else state.dhtHealth = state.dhtOk ? "OK" : "DISCONNECTED";
+    if (d.ldrHealth !== undefined) state.ldrHealth = String(d.ldrHealth);
+    else if (d.lh !== undefined) state.ldrHealth = Number(d.lh) === 0 ? "OK" : "DISCONNECTED";
+    else state.ldrHealth = "OK";
+    // Trust firmware alarm flag only (fixes H-05)
+    state.alarm = Boolean(d.alarm ?? d.al ?? false);
+    if (d.slope !== undefined || d.sl !== undefined) {
+      state.slope = Number(d.slope ?? d.sl ?? 0);
+    } else if (prevTs > 0 && prevGas > 0) {
+      const dt = (state.lastPacketAt - prevTs) / 1000;
+      state.slope = dt > 0.05 ? Number(((state.gas - prevGas) / dt).toFixed(1)) : 0;
+    }
+
+    computeDerivedMetrics(prevGas);
+    pushStreamSample();
+    updateUI();
+  } catch (e) {
+    appendTerminal(`[PARSE ERR] ${e.message} | raw=${String(raw).slice(0, 90)}`);
+  }
+}
+
+function computeDerivedMetrics(prevGas) {
+  const M = window.HomeSaverMetrics;
+  state.gasIndex = M ? M.computeRelativeGasIndex(state.gas, state.base) : Math.max(0, state.gas - (state.base || 420));
+  state.ppm = M ? M.estimateLpgPpm(state.gas, state.base) : Math.round(state.gasIndex * 1.45);
+  state.lel = M ? M.estimateLelPct(state.ppm) : Number(((state.ppm / 20000) * 100).toFixed(1));
+  if (state.gas > state.peak) state.peak = Math.round(state.gas);
+
+  state.safetyScore = M
+    ? M.computeSafetyScore({
+        gas: state.gas, thresh: state.thresh, dhtOk: state.dhtOk, tempC: state.tempC,
+        humidity: state.humidity, heatAlert: state.heatAlert, ldrHealth: state.ldrHealth,
+        lightState: state.lightState, alarm: state.alarm, emergency: state.emergency, fault: state.fault,
+      })
+    : 100;
+
+  if ((state.alarm || state.emergency || state.heatAlert) && !state.buzzerMuted && !state.simEnabled) {
+    triggerStrongPhoneAlert(false);
+  } else if (!state.alarm && !state.emergency && !state.heatAlert) {
+    const ov = $("emergencyAlertOverlay");
+    if (ov && ov.classList.contains("open")) ov.classList.remove("open");
+  }
+}
+
+function pushStreamSample() {
+  state.streamPoints.push(Math.round(state.gas));
+  if (state.streamPoints.length > 44) state.streamPoints.shift();
+
+  const now = Date.now();
+  if (now - state.lastHistorySave >= 2500) {
+    state.lastHistorySave = now;
+    recordHistoryPoint();
+  }
+}
+
+function simTick() {
+  if (state.liveDemoActive) {
+    const prevGas = state.gas;
+    const targetPeak = Math.max(state.thresh + 580, 2080);
+    const jitter = (Math.random() - 0.5) * 65;
+    state.liveDemoLevel = state.liveDemoLevel < targetPeak
+      ? Math.min(targetPeak, state.liveDemoLevel + 240)
+      : targetPeak + jitter;
+    state.gas = Math.round(Math.max(state.thresh + 180, state.liveDemoLevel));
+    state.alarm = true;
+    state.emergency = true;
+    state.fanMode = "ON";
+    state.fanOn = true;
+    state.windowMode = "OPEN";
+    state.windowOpen = true;
+    state.buzzerOn = !state.buzzerMuted;
+    computeDerivedMetrics(prevGas);
+    pushStreamSample();
+    updateUI();
+    return;
+  }
+  if (!state.simEnabled || state.bleConnected || state.usbConnected || state.remoteSynced) return;
+  const prevGas = state.gas;
+  if (state.simSpike > 0) state.simSpike = Math.max(0, state.simSpike - 45);
+  const jitter = (Math.random() - 0.5) * 18;
+  const target = state.simTarget + state.simSpike + jitter;
+  state.base = 410;
+  state.gas = Math.max(250, Math.min(3600, Math.round(prevGas === 0 ? target : prevGas * 0.65 + target * 0.35)));
+  state.tempC = Number((25.4 + (Math.random() - 0.5) * 0.6).toFixed(1));
+  state.humidity = Math.round(48 + (Math.random() - 0.5) * 3);
+  state.dhtOk = true;
+  state.lightPct = 74;
+  state.lightState = "Bright";
+  state.lightRaw = 1060;
+  state.heatAlert = state.tempC >= 45;
+  state.warmingUp = false;
+  state.gasHealth = "OK";
+  state.dhtHealth = "OK";
+  state.ldrHealth = "OK";
+  state.alarm = state.gas >= state.thresh || state.heatAlert || state.emergency;
+
+  if (state.fanMode === "AUTO") {
+    state.fanOn = state.alarm || (state.autoGuard && state.gas > state.thresh * 0.85);
+  }
+  if (state.windowMode === "AUTO") {
+    state.windowOpen = state.alarm || state.fanOn;
+  }
+  state.buzzerOn = state.alarm && !state.buzzerMuted;
+
+  computeDerivedMetrics(prevGas);
+  pushStreamSample();
+  updateUI();
+}
+
+/* ==================== PERSISTENT HISTORY & TODAY STATS ==================== */
+function loadHistory() {
+  try {
+    const raw = localStorage.getItem(STORAGE_HISTORY);
+    const arr = raw ? JSON.parse(raw) : [];
+    const now = Date.now();
+    state.history = Array.isArray(arr) ? arr.map((r, i) => ({ ...r, ts: r.ts || (now - (arr.length - i) * 5000) })) : [];
+  } catch (_) {
+    state.history = [];
+  }
+}
+
+function saveHistory() {
+  try {
+    localStorage.setItem(STORAGE_HISTORY, JSON.stringify(state.history.slice(-3000)));
+  } catch (_) {}
+}
+
+function recordHistoryPoint() {
+  if (!isLiveSource()) return;
+  const now = new Date();
+  state.history.push({
+    ts: now.getTime(),
+    date: now.toISOString().slice(0, 10),
+    time: nowTime(),
+    source: activeSourceLabel(),
+    adc: Math.round(state.gas),
+    ppm: state.ppm,
+    lel: state.lel,
+    tempC: state.dhtOk ? Number(Number(state.tempC).toFixed(1)) : null,
+    humidity: state.dhtOk ? Math.round(state.humidity) : null,
+    lightPct: state.ldrHealth === "OK" ? Math.round(state.lightPct) : null,
+    lightState: state.ldrHealth === "OK" ? state.lightState : "--",
+    heatAlert: Boolean(state.heatAlert),
+    safetyScore: state.safetyScore,
+    fan: state.fanOn ? "ON" : "OFF",
+    win: state.windowOpen ? "OPEN" : "CLOSED",
+    status: state.emergency ? "EMERGENCY" : state.heatAlert ? "HEAT ALERT" : state.alarm ? "ALARM" : "SAFE",
+  });
+  if (state.history.length > 3000) state.history.shift();
+  saveHistory();
+  if ($("view-logs").classList.contains("active")) renderHistoryView();
+}
+
+function getHistoryForPeriod(period = state.historyPeriod || "day") {
+  const now = Date.now();
+  const msMap = { day: 86400000, week: 7 * 86400000, month: 30 * 86400000 };
+  const cutoff = now - (msMap[period] || 86400000);
+  return state.history.filter((r) => (r.ts || now) >= cutoff);
+}
+
+function periodDisplayName(period = state.historyPeriod || "day") {
+  return period === "week" ? "Weekly (Last 7 Days)" : period === "month" ? "Monthly (Last 30 Days)" : "Today (24h)";
+}
+
+function computeStatsForRows(rows) {
+  if (!rows.length) {
+    return {
+      count: 0, avg: 0, peak: 0, peakTime: "--", alarms: 0,
+      avgTemp: null, maxTemp: null, avgHum: null, avgLight: null, darkPct: 0, ventEvents: 0,
+    };
+  }
+  let sum = 0, peakRow = rows[0], alarms = 0, ventEvents = 0;
+  let tempSum = 0, tempCnt = 0, maxTemp = -999, humSum = 0, humCnt = 0;
+  let lightSum = 0, lightCnt = 0, darkCnt = 0;
+  rows.forEach((r) => {
+    sum += r.adc;
+    if (r.adc > peakRow.adc) peakRow = r;
+    if (r.status !== "SAFE") alarms += 1;
+    if (r.fan === "ON" || r.win === "OPEN") ventEvents += 1;
+    if (typeof r.tempC === "number" && !Number.isNaN(r.tempC)) {
+      tempSum += r.tempC; tempCnt += 1;
+      if (r.tempC > maxTemp) maxTemp = r.tempC;
+    }
+    if (typeof r.humidity === "number" && !Number.isNaN(r.humidity)) {
+      humSum += r.humidity; humCnt += 1;
+    }
+    if (typeof r.lightPct === "number" && !Number.isNaN(r.lightPct)) {
+      lightSum += r.lightPct; lightCnt += 1;
+      if (r.lightPct < 25) darkCnt += 1;
+    }
+  });
+  return {
+    count: rows.length,
+    avg: Math.round(sum / rows.length),
+    peak: peakRow.adc,
+    peakTime: peakRow.date ? `${peakRow.date} ${peakRow.time}` : peakRow.time,
+    alarms,
+    ventEvents,
+    avgTemp: tempCnt ? Number((tempSum / tempCnt).toFixed(1)) : null,
+    maxTemp: tempCnt ? Number(maxTemp.toFixed(1)) : null,
+    avgHum: humCnt ? Math.round(humSum / humCnt) : null,
+    avgLight: lightCnt ? Math.round(lightSum / lightCnt) : null,
+    darkPct: lightCnt ? Math.round((darkCnt / lightCnt) * 100) : 0,
+  };
+}
+
+function computeTodayStats() {
+  return computeStatsForRows(getHistoryForPeriod("day"));
+}
+
+function isImportantGasEvent(r) {
+  return r.status !== "SAFE" || r.adc >= state.thresh * 0.72 || r.fan === "ON" || r.win === "OPEN" || r.heatAlert;
+}
+
+function buildPlainEnglishSummary(st, period) {
+  if (!st.count) {
+    return { grade: "No Data", cls: "offline", text: `No readings logged for ${periodDisplayName(period)} yet. Connect your ESP32 to record live multi-sensor telemetry.` };
+  }
+  const climBit = st.avgTemp !== null ? ` Room climate averaged ${st.avgTemp}°C / ${st.avgHum ?? "--"}% RH.` : " Climate sensor (DHT11) had no readings in this window.";
+  if (st.alarms === 0 && st.peak < state.thresh * 0.75) {
+    return {
+      grade: "SAFE",
+      cls: "ok",
+      text: `Home environment remained safe across ${st.count} readings. Average gas stayed low at ${st.avg} ADC (peak ${st.peak} ADC) with zero alarms.${climBit}`,
+    };
+  }
+  if (st.alarms <= 2) {
+    return {
+      grade: "CAUTION",
+      cls: "warn",
+      text: `${st.alarms} alert event(s) detected across ${st.count} readings (peak ${st.peak} ADC at ${st.peakTime}). Ventilation activated ${st.ventEvents} time(s).${climBit}`,
+    };
+  }
+  return {
+    grade: "ACTION NEEDED",
+    cls: "fault",
+    text: `${st.alarms} safety alarm(s) recorded with peak ${st.peak} ADC (${st.peakTime}). Inspect gas lines, ventilation, and sensor calibration.${climBit}`,
+  };
+}
+
+function renderHistoryView() {
+  const period = state.historyPeriod || "day";
+  const periodRows = getHistoryForPeriod(period);
+  const st = computeStatsForRows(periodRows);
+  $("repSamples").textContent = st.count;
+  $("repAvg").textContent = `${st.avg} ADC`;
+  $("repPeak").textContent = `${st.peak} ADC`;
+  $("repAlarms").textContent = st.alarms;
+
+  const summary = buildPlainEnglishSummary(st, period);
+  if ($("reportExecText")) $("reportExecText").textContent = summary.text;
+  setDiagBadge("reportGradeBadge", summary.grade, summary.cls);
+  if ($("repGasOverview")) $("repGasOverview").textContent = st.count ? `${st.avg} ADC avg · ${st.peak} peak` : "0 ADC avg · 0 peak";
+  if ($("repClimateOverview")) {
+    $("repClimateOverview").textContent = st.avgTemp !== null ? `${st.avgTemp}°C avg · ${st.avgHum ?? "--"}% RH` : "DHT11 Offline";
+  }
+  if ($("repLightOverview")) {
+    $("repLightOverview").textContent = st.avgLight !== null ? `${st.avgLight}% avg · ${st.darkPct}% Night` : "--% avg";
+  }
+
+  if ($("periodDayBtn")) $("periodDayBtn").classList.toggle("active", period === "day");
+  if ($("periodWeekBtn")) $("periodWeekBtn").classList.toggle("active", period === "week");
+  if ($("periodMonthBtn")) $("periodMonthBtn").classList.toggle("active", period === "month");
+  if ($("periodSummaryHint")) $("periodSummaryHint").textContent = `${periodDisplayName(period)} • ${st.count} samples stored`;
+
+  const filterMode = state.historyFilter || "alerts";
+  if ($("filterAlertsBtn")) $("filterAlertsBtn").classList.toggle("active", filterMode === "alerts");
+  if ($("filterAllBtn")) $("filterAllBtn").classList.toggle("active", filterMode === "all");
+  if ($("historyFilterHint")) {
+    $("historyFilterHint").textContent = filterMode === "alerts"
+      ? `Showing alerts & active events for ${periodDisplayName(period)} (normal readings hidden)`
+      : `Showing latest 40 multi-sensor samples for ${periodDisplayName(period)}`;
+  }
+
+  const tbody = $("historyTableBody");
+  if (!periodRows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px">No samples recorded in this period yet. Connect ESP32 or enable Demo Sim.</td></tr>';
+    drawStreamChart("historyChart", Array(30).fill(0));
+    drawHistoryDistChart(periodRows);
+    return;
+  }
+
+  const filtered = filterMode === "alerts"
+    ? periodRows.filter(isImportantGasEvent)
+    : periodRows;
+
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#2d7d53;font-weight:600;padding:20px">All clear — no gas alerts, heat warnings, or fan activations in this period.</td></tr>';
+  } else {
+    tbody.innerHTML = "";
+    filtered.slice(-40).reverse().forEach((r) => {
+      const isAlert = r.status === "ALARM" || r.status === "EMERGENCY" || r.status === "HEAT ALERT";
+      const tagCls = isAlert ? "alarm" : (r.adc >= state.thresh * 0.72 ? "ai" : "ble");
+      const label = isAlert ? r.status : (r.adc >= state.thresh * 0.72 ? "ELEVATED" : r.status);
+      const timeLabel = period === "day" ? r.time : `${(r.date || "").slice(5)} ${r.time}`;
+      const climTxt = typeof r.tempC === "number" ? `${r.tempC}°C / ${r.humidity ?? "--"}%` : "--";
+      const lightTxt = typeof r.lightPct === "number" ? `${r.lightPct}% (${r.lightState || "--"})` : "--";
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${escapeHtml(timeLabel)}</td>
+        <td><strong>${escapeHtml(r.adc)}</strong> <span style="color:var(--text-muted);font-size:11px">(~${escapeHtml(r.ppm)} ppm est.)</span></td>
+        <td>${escapeHtml(climTxt)}</td>
+        <td>${escapeHtml(lightTxt)}</td>
+        <td>${escapeHtml(r.fan || "OFF")} / ${escapeHtml(r.win || "CLOSED")}</td>
+        <td><span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span></td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  drawStreamChart("historyChart", periodRows.slice(-80).map((r) => r.adc));
+  drawHistoryDistChart(periodRows);
+}
+
+function buildReportTrendSvg(rows, thresh) {
+  const w = 520;
+  const h = 190;
+  const padL = 44;
+  const padR = 16;
+  const padT = 18;
+  const padB = 30;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const pts = rows.length ? rows.slice(-60) : [];
+  const vals = pts.length ? pts.map((r) => Number(r.adc) || 0) : [0, 0, 0, 0, 0];
+  const maxVal = Math.max(thresh * 1.15, ...vals, 1000);
+  const yOf = (v) => padT + plotH - (Math.min(Math.max(v, 0), maxVal) / maxVal) * plotH;
+  const xOf = (i) => padL + (vals.length <= 1 ? plotW / 2 : (i / (vals.length - 1)) * plotW);
+
+  const gridVals = [0, Math.round(maxVal * 0.33), Math.round(maxVal * 0.66), Math.round(maxVal)];
+  const grids = gridVals.map((gv) => {
+    const y = yOf(gv).toFixed(1);
+    return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#e5ece8" stroke-width="1"/>
+      <text x="${padL - 7}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#6b7470">${gv}</text>`;
+  }).join("");
+
+  const threshY = yOf(thresh).toFixed(1);
+  const lineCoords = vals.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+  const areaCoords = `${xOf(0).toFixed(1)},${(padT + plotH).toFixed(1)} ${lineCoords} ${xOf(vals.length - 1).toFixed(1)},${(padT + plotH).toFixed(1)}`;
+
+  const firstLbl = pts.length ? (pts[0].date ? `${pts[0].date.slice(5)} ${pts[0].time.slice(0, 5)}` : pts[0].time) : "Start";
+  const midIdx = Math.floor(pts.length / 2);
+  const midLbl = pts.length > 2 ? (pts[midIdx].date ? `${pts[midIdx].date.slice(5)} ${pts[midIdx].time.slice(0, 5)}` : pts[midIdx].time) : "";
+  const lastLbl = pts.length ? (pts[pts.length - 1].date ? `${pts[pts.length - 1].date.slice(5)} ${pts[pts.length - 1].time.slice(0, 5)}` : pts[pts.length - 1].time) : "Now";
+
+  const peakIdx = vals.reduce((best, v, i, arr) => (v > arr[best] ? i : best), 0);
+  const peakMarker = pts.length
+    ? `<circle cx="${xOf(peakIdx).toFixed(1)}" cy="${yOf(vals[peakIdx]).toFixed(1)}" r="4" fill="#f08a5d" stroke="#ffffff" stroke-width="1.8"/>`
+    : "";
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="190" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Gas Level Timeline">
+    <defs>
+      <linearGradient id="hsTrendFill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f08a5d" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#f08a5d" stop-opacity="0.02"/>
+      </linearGradient>
+    </defs>
+    ${grids}
+    <line x1="${padL}" y1="${threshY}" x2="${w - padR}" y2="${threshY}" stroke="#d9534f" stroke-width="1.2" stroke-dasharray="4 4"/>
+    <text x="${w - padR - 2}" y="${(Number(threshY) - 4).toFixed(1)}" text-anchor="end" font-size="9" font-weight="700" fill="#c8332b">Alarm Limit (${thresh} ADC)</text>
+    <polygon points="${areaCoords}" fill="url(#hsTrendFill)"/>
+    <polyline points="${lineCoords}" fill="none" stroke="#f08a5d" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    ${peakMarker}
+    <text x="${padL}" y="${h - 8}" font-size="9.5" fill="#6b7470">${escapeHtml(firstLbl)}</text>
+    ${midLbl ? `<text x="${(padL + plotW / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle" font-size="9.5" fill="#6b7470">${escapeHtml(midLbl)}</text>` : ""}
+    <text x="${w - padR}" y="${h - 8}" text-anchor="end" font-size="9.5" fill="#6b7470">${escapeHtml(lastLbl)}</text>
+  </svg>`;
+}
+
+function buildReportDonutSvg(rows, thresh) {
+  let safe = 0;
+  let elevated = 0;
+  let alarm = 0;
+  rows.forEach((r) => {
+    if (r.status === "ALARM" || r.status === "EMERGENCY" || r.adc >= thresh) alarm += 1;
+    else if (r.adc >= thresh * 0.72) elevated += 1;
+    else safe += 1;
+  });
+  const total = safe + elevated + alarm;
+  const safePct = total ? Math.round((safe / total) * 100) : 100;
+  const elevPct = total ? Math.round((elevated / total) * 100) : 0;
+  const alarmPct = total ? Math.max(0, 100 - safePct - elevPct) : 0;
+
+  const r = 48;
+  const cx = 66;
+  const cy = 66;
+  const circ = 2 * Math.PI * r;
+  const segSafe = (safePct / 100) * circ;
+  const segElev = (elevPct / 100) * circ;
+  const segAlarm = (alarmPct / 100) * circ;
+
+  return `<svg viewBox="0 0 260 134" width="100%" height="134" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Safety Breakdown">
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e9efec" stroke-width="16"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#489e76" stroke-width="16"
+      stroke-dasharray="${segSafe.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e5a044" stroke-width="16"
+      stroke-dasharray="${segElev.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-segSafe).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#d9534f" stroke-width="16"
+      stroke-dasharray="${segAlarm.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${(-(segSafe + segElev)).toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>
+    <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="18" font-weight="800" fill="#232026">${safePct}%</text>
+    <text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#5e6864">SAFE AIR</text>
+    <g transform="translate(136, 26)" font-size="11" fill="#2b2f2e">
+      <rect x="0" y="0" width="10" height="10" rx="3" fill="#489e76"/>
+      <text x="16" y="9" font-weight="700">Safe: ${safePct}%</text>
+      <text x="16" y="21" font-size="9.5" fill="#6b7470">${safe} samples</text>
+      <rect x="0" y="34" width="10" height="10" rx="3" fill="#e5a044"/>
+      <text x="16" y="43" font-weight="700">Elevated: ${elevPct}%</text>
+      <text x="16" y="55" font-size="9.5" fill="#6b7470">${elevated} samples</text>
+      <rect x="0" y="68" width="10" height="10" rx="3" fill="#d9534f"/>
+      <text x="16" y="77" font-weight="700">Alarm: ${alarmPct}%</text>
+      <text x="16" y="89" font-size="9.5" fill="#6b7470">${alarm} samples</text>
+    </g>
+  </svg>`;
+}
+
+function buildDailySummaries(rows, period) {
+  const byDate = new Map();
+  rows.forEach((r) => {
+    const key = r.date || new Date(r.ts || Date.now()).toISOString().slice(0, 10);
+    if (!byDate.has(key)) {
+      byDate.set(key, { date: key, count: 0, sumAdc: 0, peakAdc: 0, maxPpm: 0, fanOns: 0, alarms: 0 });
+    }
+    const d = byDate.get(key);
+    d.count += 1;
+    d.sumAdc += Number(r.adc) || 0;
+    if ((Number(r.adc) || 0) > d.peakAdc) d.peakAdc = Number(r.adc) || 0;
+    if ((Number(r.ppm) || 0) > d.maxPpm) d.maxPpm = Number(r.ppm) || 0;
+    if (r.fan === "ON" || r.win === "OPEN") d.fanOns += 1;
+    if (r.status === "ALARM" || r.status === "EMERGENCY") d.alarms += 1;
+  });
+
+  const daysCount = period === "month" ? 14 : period === "week" ? 7 : 1;
+  if (byDate.size === 0) {
+    const out = [];
+    for (let i = daysCount - 1; i >= 0; i--) {
+      const dt = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+      out.push({ date: dt, count: 0, avgAdc: 0, peakAdc: 0, maxPpm: 0, fanOns: 0, alarms: 0 });
+    }
+    return out;
+  }
+
+  return Array.from(byDate.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((d) => ({
+      date: d.date,
+      count: d.count,
+      avgAdc: d.count ? Math.round(d.sumAdc / d.count) : 0,
+      peakAdc: d.peakAdc,
+      maxPpm: d.maxPpm,
+      fanOns: d.fanOns,
+      alarms: d.alarms,
+    }));
+}
+
+function buildDailyBarChartSvg(dailyRows, thresh) {
+  const w = 740;
+  const h = 158;
+  const padL = 42;
+  const padR = 14;
+  const padT = 18;
+  const padB = 28;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const slice = dailyRows.slice(-14);
+  const maxVal = Math.max(thresh * 1.1, ...slice.map((d) => d.peakAdc), 1000);
+  const yOf = (v) => padT + plotH - (Math.min(v, maxVal) / maxVal) * plotH;
+  const slotW = plotW / Math.max(slice.length, 1);
+  const barW = Math.min(28, Math.max(10, slotW * 0.42));
+
+  const threshY = yOf(thresh).toFixed(1);
+  const bars = slice.map((d, i) => {
+    const cx = padL + i * slotW + slotW / 2;
+    const peakY = yOf(d.peakAdc);
+    const avgY = yOf(d.avgAdc);
+    const peakH = Math.max(2, padT + plotH - peakY);
+    const avgH = Math.max(2, padT + plotH - avgY);
+    const peakColor = d.alarms > 0 || d.peakAdc >= thresh ? "#d9534f" : "#f08a5d";
+    const lbl = d.date.slice(5);
+    return `
+      <rect x="${(cx - barW * 0.56).toFixed(1)}" y="${peakY.toFixed(1)}" width="${(barW * 0.52).toFixed(1)}" height="${peakH.toFixed(1)}" rx="3" fill="${peakColor}"/>
+      <rect x="${(cx + barW * 0.04).toFixed(1)}" y="${avgY.toFixed(1)}" width="${(barW * 0.52).toFixed(1)}" height="${avgH.toFixed(1)}" rx="3" fill="#6b9f88"/>
+      <text x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-size="9" fill="#5e6864">${escapeHtml(lbl)}</text>
+    `;
+  }).join("");
+
+  return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="158" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Daily Peak vs Average">
+    <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#dce4e0" stroke-width="1"/>
+    <line x1="${padL}" y1="${threshY}" x2="${w - padR}" y2="${threshY}" stroke="#d9534f" stroke-width="1.1" stroke-dasharray="4 4"/>
+    <text x="${padL - 6}" y="${(Number(threshY) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#c8332b">${thresh}</text>
+    <text x="${padL - 6}" y="${padT + plotH}" text-anchor="end" font-size="9" fill="#6b7470">0</text>
+    ${bars}
+    <g transform="translate(${w - 175}, 4)" font-size="9.5" fill="#4f5855">
+      <rect x="0" y="0" width="9" height="9" rx="2" fill="#f08a5d"/><text x="13" y="8">Peak ADC</text>
+      <rect x="78" y="0" width="9" height="9" rx="2" fill="#6b9f88"/><text x="91" y="8">Average ADC</text>
+    </g>
+  </svg>`;
+}
+
+function openPrintableSafetyReport() {
+  const period = state.historyPeriod || "day";
+  const periodRows = getHistoryForPeriod(period);
+  const st = computeStatsForRows(periodRows);
+  const dailyRows = buildDailySummaries(periodRows, period);
+  const trendSvg = buildReportTrendSvg(periodRows, state.thresh);
+  const donutSvg = buildReportDonutSvg(periodRows, state.thresh);
+  const dailyBarSvg = buildDailyBarChartSvg(dailyRows, state.thresh);
+
+  const alertsOnly = periodRows.filter(isImportantGasEvent).slice(-25).reverse();
+  const displayLogRows = alertsOnly.length ? alertsOnly : periodRows.slice(-15).reverse();
+  const logSectionTitle = alertsOnly.length
+    ? `Significant Alerts &amp; Events (${alertsOnly.length})`
+    : `Recent Telemetry Log (${displayLogRows.length} latest samples — Zero Alarms)`;
+
+  const nowStr = `${new Date().toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} • ${periodDisplayName(period)}`;
+  const execSum = buildPlainEnglishSummary(st, period);
+  const overallGrade = st.alarms === 0 ? "EXCELLENT (SAFE)" : st.alarms <= 2 ? "MONITORED (CAUTION)" : "ACTION REQUIRED";
+  const gradeCls = st.alarms === 0 ? "green" : st.alarms <= 2 ? "amber" : "red";
+  const climateKpiVal = st.avgTemp !== null ? `${st.avgTemp}°C / ${st.avgHum ?? "--"}%` : "Offline";
+  const lightKpiVal = st.avgLight !== null ? `${st.avgLight}% (${st.darkPct}% Dark)` : "--";
+
+  const dailyTableHtml = dailyRows.map((d) => {
+    const statusText = d.count === 0 ? "NO DATA" : d.alarms > 0 ? `${d.alarms} ALARM` : d.peakAdc >= state.thresh * 0.72 ? "ELEVATED" : "SAFE";
+    const badgeCls = d.count === 0 ? "neutral" : d.alarms > 0 ? "red" : d.peakAdc >= state.thresh * 0.72 ? "amber" : "green";
+    return `<tr>
+      <td><strong>${escapeHtml(d.date)}</strong></td>
+      <td>${d.count}</td>
+      <td>${d.avgAdc} ADC</td>
+      <td><strong>${d.peakAdc} ADC</strong></td>
+      <td>${d.maxPpm} ppm</td>
+      <td>${d.fanOns}</td>
+      <td>${d.alarms}</td>
+      <td><span class="badge ${badgeCls}">${statusText}</span></td>
+    </tr>`;
+  }).join("");
+
+  const rowsHtml = displayLogRows.length
+    ? displayLogRows.map((r) => {
+      const isAl = r.status === "ALARM" || r.status === "EMERGENCY" || r.status === "HEAT ALERT";
+      const badgeCls = isAl ? "red" : (r.adc >= state.thresh * 0.72 ? "amber" : "green");
+      const ts = r.date ? `${r.date.slice(5)} ${r.time}` : r.time;
+      const climTxt = typeof r.tempC === "number" ? `${r.tempC}°C / ${r.humidity ?? "--"}%` : "--";
+      const lightTxt = typeof r.lightPct === "number" ? `${r.lightPct}% (${r.lightState || "--"})` : "--";
+      return `<tr>
+        <td>${escapeHtml(ts)}</td>
+        <td><strong>${r.adc} ADC</strong> (${r.ppm} ppm)</td>
+        <td>${escapeHtml(climTxt)}</td>
+        <td>${escapeHtml(lightTxt)}</td>
+        <td>${r.fan} / ${r.win || "CLOSED"}</td>
+        <td><span class="badge ${badgeCls}">${escapeHtml(r.status || "SAFE")}</span></td>
+      </tr>`;
+    }).join("")
+    : '<tr><td colspan="6" style="text-align:center;color:#2d7d53;padding:16px;font-weight:600">No readings recorded in this period yet. Connect your ESP32 to log live multi-sensor safety data.</td></tr>';
+
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>HomeSaver AI - ${escapeHtml(periodDisplayName(period))} Safety Report</title>
+  <style>
+    @page { size: A4 portrait; margin: 11mm; }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: "Segoe UI", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; color: #232026; background: #eef2f0; padding: 20px; line-height: 1.45; }
+    .page { max-width: 820px; margin: 0 auto; background: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 12px 36px rgba(24,26,30,0.10); border: 1px solid #e2eae6; }
+    .head { background: linear-gradient(115deg, #d7e4df 0%, #edf3f0 100%); padding: 22px 26px; display: flex; justify-content: space-between; align-items: center; gap: 14px; border-bottom: 1px solid #d5e0db; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: #1f2422; }
+    .brand p { font-size: 11.5px; color: #4c5a55; margin-top: 2px; }
+    .meta { text-align: right; font-size: 11px; color: #475450; line-height: 1.55; }
+    .body { padding: 20px 26px 24px; display: flex; flex-direction: column; gap: 16px; }
+    .summary-bar { display: flex; justify-content: space-between; align-items: center; background: #f6faf8; border: 1px solid #e2ebe6; border-radius: 14px; padding: 11px 15px; font-size: 12px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .kpi { border-radius: 14px; padding: 12px 14px; border: 1px solid #e6ece9; }
+    .kpi.b { background: #edf1f8; } .kpi.s { background: #ebf3f0; } .kpi.p { background: #faefe8; } .kpi.m { background: #f2edf5; }
+    .kpi .l { font-size: 9.5px; text-transform: uppercase; font-weight: 700; color: #5b6068; letter-spacing: 0.04em; }
+    .kpi .v { font-size: 19px; font-weight: 800; margin-top: 3px; font-variant-numeric: tabular-nums; color: #202423; }
+    .charts { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px; break-inside: avoid; }
+    .card { border: 1px solid #e4ebe7; border-radius: 15px; padding: 14px 16px; background: #fcfdfd; break-inside: avoid; }
+    .card h3 { font-size: 13px; font-weight: 800; margin-bottom: 9px; color: #232026; display: flex; justify-content: space-between; align-items: center; }
+    .card h3 span { font-size: 10.5px; font-weight: 600; color: #6c7571; }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 4px; }
+    th, td { text-align: left; padding: 7.5px 9px; border-bottom: 1px solid #ebefed; font-variant-numeric: tabular-nums; }
+    th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; color: #596360; background: #f2f6f4; font-weight: 700; }
+    tbody tr:nth-child(even) { background: #fafcfb; }
+    .badge { display: inline-block; padding: 2.5px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .badge.green { background: #e3f4eb; color: #237049; }
+    .badge.red { background: #fde8e8; color: #c8332b; }
+    .badge.amber { background: #fff1e2; color: #b56014; }
+    .badge.neutral { background: #eef1f0; color: #646e6a; }
+    .footer { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: #6a7370; border-top: 1px solid #e7eeea; padding-top: 10px; }
+    .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+    .btn { border: none; border-radius: 999px; padding: 10px 20px; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+    .btn.primary { background: #523b56; color: #ffffff; }
+    .btn.sec { background: #e8eeec; color: #232026; }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .page { box-shadow: none; border: none; border-radius: 0; max-width: 100%; }
+      .actions { display: none !important; }
+      .card, .charts, .kpis { break-inside: avoid; }
+    }
+  </style></head><body>
+  <div class="page">
+    <div class="head">
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 31L32 13L52 31V51C52 53.2 50.2 55 48 55H16C13.8 55 12 53.2 12 51V31Z" fill="#f08a5d" fill-opacity="0.20" stroke="#f08a5d" stroke-width="4" stroke-linejoin="round"/>
+          <path d="M24 38C24 33 32 25 32 25C32 25 40 33 40 38C40 42.4 36.4 46 32 46C27.6 46 24 42.4 24 38Z" fill="#f08a5d"/>
+        </svg>
+        <div>
+          <h1>HomeSaver AI Safety Report</h1>
+          <p>Smart Home Gas Monitoring, Daily Analytics &amp; Incident Summary</p>
+        </div>
+      </div>
+      <div class="meta">
+        <div><strong>Period:</strong> ${escapeHtml(periodDisplayName(period))}</div>
+        <div><strong>Generated:</strong> ${escapeHtml(nowStr)}</div>
+        <div><strong>Alarm Threshold:</strong> ${state.thresh} ADC &bull; <strong>Peak Time:</strong> ${escapeHtml(st.peakTime)}</div>
+      </div>
+    </div>
+    <div class="body">
+      <div class="summary-bar">
+        <div><strong>Executive Summary:</strong> ${escapeHtml(execSum.text)}</div>
+        <span class="badge ${gradeCls}">${overallGrade}</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi s"><div class="l">Gas Avg / Peak</div><div class="v">${st.avg} / ${st.peak}</div></div>
+        <div class="kpi b"><div class="l">Climate (Temp / RH)</div><div class="v">${escapeHtml(climateKpiVal)}</div></div>
+        <div class="kpi p"><div class="l">Ambient Light</div><div class="v">${escapeHtml(lightKpiVal)}</div></div>
+        <div class="kpi m"><div class="l">Safety Alarms</div><div class="v">${st.alarms}</div></div>
+      </div>
+      <div class="charts">
+        <div class="card"><h3>Gas Level Timeline <span>Last 60 readings</span></h3>${trendSvg}</div>
+        <div class="card"><h3>Safety Breakdown <span>Distribution</span></h3>${donutSvg}</div>
+      </div>
+      <div class="card">
+        <h3>Daily Peak vs Average Gas Comparison <span>${escapeHtml(periodDisplayName(period))}</span></h3>
+        ${dailyBarSvg}
+      </div>
+      <div class="card">
+        <h3>Day-by-Day Safety Summary <span>${dailyRows.length} day(s)</span></h3>
+        <table>
+          <thead><tr><th>Date</th><th>Samples</th><th>Avg ADC</th><th>Peak ADC</th><th>Max PPM</th><th>Vent Events</th><th>Alarms</th><th>Status</th></tr></thead>
+          <tbody>${dailyTableHtml}</tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3>${logSectionTitle}</h3>
+        <table>
+          <thead><tr><th>Time</th><th>Gas (ADC / PPM)</th><th>Climate</th><th>Light</th><th>Fan / Window</th><th>Status</th></tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="footer">
+        <span>HomeSaver AI &bull; Local ESP32 Gas Protection System</span>
+        <span>Printed on ${escapeHtml(new Date().toLocaleDateString())}</span>
+      </div>
+      <div class="actions">
+        <button class="btn sec" onclick="window.close()">Close</button>
+        <button class="btn primary" onclick="window.print()">Print / Save PDF</button>
+      </div>
+    </div>
+  </div></body></html>`;
+
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const win = window.open(blobUrl, "_blank");
+  if (!win) {
+    // Popup blocked fallback: print seamlessly via hidden iframe (never blank)
+    let frame = document.getElementById("hsPrintFrame");
+    if (!frame) {
+      frame = document.createElement("iframe");
+      frame.id = "hsPrintFrame";
+      frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
+      document.body.appendChild(frame);
+    }
+    frame.srcdoc = html;
+    frame.onload = () => {
+      try {
+        frame.contentWindow.focus();
+        frame.contentWindow.print();
+      } catch (_) {}
+    };
+  }
+}
+
+function exportHistoryCsv() {
+  if (!state.history.length) {
+    alert("No history samples to export yet.");
+    return;
+  }
+  const rows = ["Date,Time,Source,ADC,PPM,LEL_Percent,Temp_C,Humidity_Pct,Light_Pct,Light_State,Fan,Window,Safety_Score,Status"];
+  state.history.forEach((r) => rows.push(`${r.date || ""},${r.time},${r.source},${r.adc},${r.ppm},${r.lel},${r.tempC ?? ""},${r.humidity ?? ""},${r.lightPct ?? ""},${r.lightState || ""},${r.fan},${r.win || "CLOSED"},${r.safetyScore ?? ""},${r.status}`));
+  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `HomeSaver_MultiSensor_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/* ==================== UI RENDERING & CHARTS ==================== */
+function updateUI() {
+  const live = isLiveSource();
+
+  $("bleDot").className = "dot" + (state.bleConnected ? " online" : "");
+  $("bleBtnText").textContent = state.bleConnected ? "BLE Live" : "Bluetooth";
+  $("bleConnectBtn").classList.toggle("connected", state.bleConnected);
+
+  $("usbDot").className = "dot" + (state.usbConnected ? " online" : "");
+  $("usbBtnText").textContent = state.usbConnected ? "USB Live" : "USB";
+  $("usbConnectBtn").classList.toggle("connected", state.usbConnected);
+
+  $("simToggleBtn").textContent = `Demo Sim: ${state.simEnabled ? "ON" : "OFF"}`;
+  $("simToggleBtn").classList.toggle("soft-active", state.simEnabled);
+  $("simGasLabel").textContent = state.simEnabled ? Math.round(state.gas) : 0;
+
+  if ($("topbarLiveDot")) $("topbarLiveDot").className = "dot" + (live ? " online" : "");
+  if ($("topbarLiveLabel")) {
+    $("topbarLiveLabel").textContent = state.bleConnected ? "BLE Live" : state.usbConnected ? "USB Live" : state.simEnabled ? "Demo Active" : "Hub & Settings";
+  }
+
+  $("heroBanner").classList.toggle("alert-mode", live && (state.alarm || state.emergency));
+  $("streamLiveVal").textContent = `${live ? Math.round(state.gas) : 0} ADC`;
+  $("heroQuickHint").textContent = live
+    ? `${activeSourceLabel()} • Trend ${state.slope >= 0 ? "+" : ""}${state.slope.toFixed(1)} ADC/s • Tap any card`
+    : "ESP32 Offline (0 ADC) • Tap any card to control";
+
+  // Hero compact gas readout + Bento cards
+  const gasBadge = state.fault ? "FAULT" : state.alarm ? "ALERT" : state.preAlarm ? "PRE-ALARM" : "Safe";
+  if ($("heroGasMini")) {
+    $("heroGasMini").textContent = live
+      ? `${state.ppm} ppm · ${state.lel.toFixed(1)}% LEL · ${gasBadge}`
+      : "0 ppm · 0.0% LEL · Offline";
+  }
+  if ($("gasAdcVal")) $("gasAdcVal").textContent = live ? Math.round(state.gas) : 0;
+  if ($("gasPpmVal")) {
+    $("gasPpmVal").textContent = live
+      ? `${state.ppm} ppm • ${state.lel.toFixed(1)}% LEL • ${gasBadge}`
+      : "0 ppm • 0.0% LEL • Offline";
+  }
+
+  $("fanModeVal").textContent = state.fanMode;
+  $("fanStateSub").textContent = `Fan ${state.fanOn ? "RUNNING" : "OFF"} • ${state.relayLow ? "Active-LOW" : "Active-HIGH"} • Tap to cycle`;
+  if ($("cardFan")) $("cardFan").classList.toggle("is-running", live && Boolean(state.fanOn));
+  const flipBtn = document.querySelector('[data-cmd="RELAY:FLIP"]');
+  if (flipBtn) flipBtn.textContent = `Relay: ${state.relayLow ? "Active-LOW" : "Active-HIGH"} (Flip)`;
+  ["ON", "AUTO", "OFF"].forEach((m) => {
+    const b = document.querySelector(`[data-cmd="FAN:${m}"]`);
+    if (b) b.classList.toggle("plum", state.fanMode === m);
+  });
+  ["OPEN", "AUTO", "CLOSE"].forEach((m) => {
+    const b = document.querySelector(`[data-cmd="WINDOW:${m}"]`);
+    if (b) b.classList.toggle("plum", state.windowMode === m);
+  });
+
+  $("safetyScoreVal").textContent = live ? state.safetyScore : 0;
+  let forecastTxt = "Connect ESP32 for live score";
+  if (live) {
+    if (state.fault) forecastTxt = "EQUIPMENT FAULT • Check sensor wiring";
+    else if (state.alarm) forecastTxt = "Leak detected • Ventilating";
+    else if (state.preAlarm) forecastTxt = "PREDICTIVE PRE-ALARM • Pre-ventilating";
+    else if (state.slope > 12 && state.gas < state.thresh) {
+      const secs = Math.max(1, Math.round((state.thresh - state.gas) / state.slope));
+      forecastTxt = `Rising • ~${secs}s to alarm`;
+    } else {
+      forecastTxt = "Air quality stable";
+    }
+  }
+  $("riskForecastSub").textContent = forecastTxt;
+
+  // Servo Window Card
+  $("windowModeVal").textContent = state.windowMode;
+  $("windowStateSub").textContent = `${state.windowOpen ? "Open (90°)" : "Closed (0°)"} • Tap to cycle`;
+
+  $("chartMeta").textContent = `Threshold: ${state.thresh} ADC • ${activeSourceLabel()}`;
+
+  const boostOn = live && state.fanOn && state.windowOpen;
+  $("buzzerVal").textContent = boostOn ? "ACTIVE" : "READY";
+  $("buzzerSub").textContent = boostOn ? "Air boosting • Tap for Auto" : "1-tap fan + open window";
+
+  const activeProf = state.thresh <= 1150 ? "SLEEP" : state.thresh <= 1350 ? "AWAY" : "HOME";
+  $("emergVal").textContent = state.emergency ? "LOCKDOWN" : activeProf;
+  $("emergSub").textContent = state.emergency ? "Emergency active • Tap to clear" : `${state.thresh} ADC • Tap to switch`;
+  if ($("cardSimulate")) {
+    $("cardSimulate").classList.toggle("live-test-active", state.liveDemoActive);
+    if ($("simCardTitle")) $("simCardTitle").textContent = state.liveDemoActive ? "Stop Live Gas Test" : "Simulate Gas Leak";
+    if ($("simCardIcon")) $("simCardIcon").textContent = state.liveDemoActive ? "×" : "+";
+    if ($("simCardSub")) $("simCardSub").textContent = state.liveDemoActive ? "LIVE TEST ACTIVE • Real Buzzer + Fan + Servo running" : "Live demo: real Buzzer + Fan + Servo + gas spike";
+  }
+
+  // Climate (DHT11) Card
+  const climCard = $("cardClimate");
+  if (climCard) climCard.classList.toggle("card-heat-alert", live && state.heatAlert);
+  if ($("tempHumVal")) {
+    if (!live) $("tempHumVal").textContent = "--°C";
+    else if (!state.dhtOk) $("tempHumVal").textContent = "Check P14";
+    else $("tempHumVal").textContent = `${Number(state.tempC).toFixed(1)}°C`;
+  }
+  if ($("tempHumSub")) {
+    if (!live) $("tempHumSub").textContent = "Humidity --% • Offline";
+    else if (!state.dhtOk) $("tempHumSub").textContent = "DHT11 not detected • Check P14";
+    else if (state.heatAlert) $("tempHumSub").textContent = `HIGH HEAT ALERT • ${Math.round(state.humidity)}% RH`;
+    else $("tempHumSub").textContent = `Humidity ${Math.round(state.humidity)}% • Safe`;
+  }
+  if ($("climateComfortTag")) {
+    const t = Number(state.tempC || 0);
+    const h = Number(state.humidity || 0);
+    if (!live) $("climateComfortTag").textContent = "Standby";
+    else if (!state.dhtOk) $("climateComfortTag").textContent = "Check P14";
+    else if (state.heatAlert || t >= 35) $("climateComfortTag").textContent = "Hot";
+    else if (t >= 28) $("climateComfortTag").textContent = "Warm";
+    else if (t <= 17) $("climateComfortTag").textContent = "Cool";
+    else if (h >= 70) $("climateComfortTag").textContent = "Humid";
+    else $("climateComfortTag").textContent = "Cozy";
+  }
+
+  // Ambient Light (LDR) Card
+  if ($("lightPctVal")) {
+    if (!live) $("lightPctVal").textContent = "--%";
+    else if (state.ldrHealth !== "OK") $("lightPctVal").textContent = "Check P35";
+    else $("lightPctVal").textContent = `${Math.round(state.lightPct)}%`;
+  }
+  if ($("lightStateSub")) {
+    if (!live) $("lightStateSub").textContent = "Offline • P35";
+    else if (state.ldrHealth !== "OK") $("lightStateSub").textContent = "LDR disconnected • Check 3V3/AO";
+    else $("lightStateSub").textContent = `${state.lightState} • Live (P35)`;
+  }
+
+  updateWiringAlertBanner(live);
+  updateSmartFusionUI(live);
+  updateHardwareDiagnosticsUI(live);
+
+  drawHeroWave();
+  drawStreamChart("gasChart", state.streamPoints);
+}
+
+function updateSmartFusionUI(live) {
+  const card = $("smartFusionCard");
+  const summaryEl = $("fusionSummaryText");
+  const gasChip = $("fusionGasChip");
+  const climChip = $("fusionClimateChip");
+  const lightChip = $("fusionLightChip");
+  const actionBtn = $("fusionActionBtn");
+  if (!card || !summaryEl) return;
+
+  if (!live) {
+    card.classList.remove("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Standby", "offline");
+    summaryEl.textContent = "Connect ESP32 to activate real-time Gas + Climate + Light safety fusion.";
+    if (gasChip) gasChip.textContent = "Offline";
+    if (climChip) climChip.textContent = "Offline";
+    if (lightChip) lightChip.textContent = "Offline";
+    if (actionBtn) { actionBtn.textContent = "Connect"; actionBtn.dataset.fusionCmd = "OPEN_HUB"; }
+    return;
+  }
+
+  const ratio = state.thresh > 0 ? state.gas / state.thresh : 0;
+  const isNight = state.ldrHealth === "OK" && state.lightState === "Dark";
+  const highHeat = state.dhtOk && (state.heatAlert || state.tempC >= 45);
+  const warmHeat = state.dhtOk && state.tempC >= 36;
+  const highHum = state.dhtOk && state.humidity >= 75;
+
+  if (gasChip) {
+    gasChip.textContent = state.alarm ? `ALERT · ${Math.round(state.gas)} ADC` : `${Math.round(state.gas)} ADC · ${state.ppm} ppm`;
+  }
+  if (climChip) {
+    climChip.textContent = state.dhtOk
+      ? `${Number(state.tempC).toFixed(1)}°C · ${Math.round(state.humidity)}% RH`
+      : "Check P14 (Offline)";
+  }
+  if (lightChip) {
+    lightChip.textContent = state.ldrHealth === "OK"
+      ? `${Math.round(state.lightPct)}% · ${isNight ? "Night Guard" : state.lightState}`
+      : "Check P35 (Offline)";
+  }
+
+  if (state.emergency || (state.alarm && highHeat)) {
+    card.classList.add("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Critical Fusion Alert", "fault");
+    summaryEl.textContent = "Multi-sensor emergency active: exhaust fan ON, window shutter OPEN (90°), buzzer + phone push triggered.";
+    if (actionBtn) { actionBtn.textContent = "Clear Alert"; actionBtn.dataset.fusionCmd = "EMERGENCY:OFF"; }
+  } else if (state.alarm || highHeat) {
+    card.classList.add("alert-fusion");
+    setDiagBadge("fusionModeBadge", highHeat ? "High Heat Alert" : "Gas Leak Active", "fault");
+    summaryEl.textContent = highHeat
+      ? `High temperature (${Number(state.tempC).toFixed(1)}°C) detected — auto-ventilation and lock-screen alerts active.`
+      : `Elevated gas (${Math.round(state.gas)} ADC${isNight ? " during Night Guard" : ""}) — ventilating room automatically.`;
+    if (actionBtn) { actionBtn.textContent = "Mute 30s"; actionBtn.dataset.fusionCmd = "BUZZER:MUTE"; }
+  } else if (state.fault) {
+    card.classList.add("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Equipment Fault", "fault");
+    summaryEl.textContent = `Sensor hardware fault detected (MQ: ${state.gasHealth}, DHT11: ${state.dhtHealth}) — inspect wiring in Hub Diagnostics.`;
+    if (actionBtn) { actionBtn.textContent = "Diagnostics"; actionBtn.dataset.fusionCmd = "OPEN_HUB"; }
+  } else if (state.preAlarm) {
+    card.classList.remove("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Predictive Pre-Alarm", "warn");
+    summaryEl.textContent = `Rapid gas rise (+${state.slope.toFixed(1)} ADC/s) detected — ESP32 proactively opened window and started fan before threshold breach.`;
+    if (actionBtn) { actionBtn.textContent = "Ventilate Now"; actionBtn.dataset.fusionCmd = "VENTILATE"; }
+  } else if (state.warmingUp) {
+    card.classList.remove("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Sensor Warmup", "warn");
+    summaryEl.textContent = "MQ gas heater is warming up — gas alarm suppressed until baseline stabilizes.";
+    if (actionBtn) { actionBtn.textContent = "Diagnostics"; actionBtn.dataset.fusionCmd = "OPEN_HUB"; }
+  } else if (ratio >= 0.65 || warmHeat || highHum) {
+    card.classList.remove("alert-fusion");
+    setDiagBadge("fusionModeBadge", "Proactive Advisory", "warn");
+    const reasons = [];
+    if (ratio >= 0.65) reasons.push(`gas rising (${Math.round(state.gas)} ADC)`);
+    if (warmHeat) reasons.push(`warm stove area (${Number(state.tempC).toFixed(1)}°C)`);
+    if (highHum) reasons.push(`high humidity (${Math.round(state.humidity)}%)`);
+    summaryEl.textContent = `Smart sensors detected ${reasons.join(" + ")}. Tap Ventilate to open window and run exhaust fan.`;
+    if (actionBtn) { actionBtn.textContent = "Ventilate Now"; actionBtn.dataset.fusionCmd = "VENTILATE"; }
+  } else {
+    card.classList.remove("alert-fusion");
+    setDiagBadge("fusionModeBadge", isNight ? "Night Guard Active" : "All Clear", "ok");
+    const dhtNote = state.dhtOk ? `Climate comfortable (${Number(state.tempC).toFixed(1)}°C, ${Math.round(state.humidity)}% RH).` : "Connect DHT11 on P14 to enable high-temp & climate fusion.";
+    summaryEl.textContent = `Gas air quality is clean (${Math.round(state.gas)} ADC). ${dhtNote} ${isNight ? "Night Guard priority is ON for lock-screen alerts." : "Daytime monitoring active."}`;
+    if (actionBtn) { actionBtn.textContent = "Calibrate"; actionBtn.dataset.fusionCmd = "CALIBRATE"; }
+  }
+}
+
+function updateWiringAlertBanner(live) {
+  const banner = $("wiringAlertBanner");
+  const textEl = $("wiringAlertText");
+  if (!banner || !textEl) return;
+  if (!live) {
+    banner.classList.remove("show");
+    return;
+  }
+  const issues = [];
+  if (state.gasHealth === "GND_OPEN" || state.gas >= 4090) {
+    issues.push(`Gas Sensor pinned at ${Math.round(state.gas)} — check resistor GND wire on breadboard rail`);
+  } else if (state.gasHealth === "DISCONNECTED") {
+    issues.push("Gas Sensor reading 0 — check MQ AO wire on P34");
+  }
+  if (state.dhtHealth !== "OK" || !state.dhtOk) {
+    issues.push("DHT11 not responding — check DATA wire on P14 & 3V3 power");
+  }
+  if (state.ldrHealth !== "OK") {
+    issues.push("LDR Light Sensor disconnected — check AO wire on P35");
+  }
+  if (issues.length) {
+    textEl.textContent = issues.join(" | ");
+    banner.classList.add("show");
+  } else {
+    banner.classList.remove("show");
+  }
+}
+
+function setDiagBadge(id, text, cls) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.className = `diag-badge ${cls}`;
+}
+
+function updateHardwareDiagnosticsUI(live) {
+  if (!live) {
+    if ($("diagGasVal")) $("diagGasVal").textContent = "-- ADC";
+    if ($("diagDhtVal")) $("diagDhtVal").textContent = "--°C · --%";
+    if ($("diagLdrVal")) $("diagLdrVal").textContent = "--% · --";
+    if ($("diagLinkVal")) $("diagLinkVal").textContent = "Disconnected";
+    setDiagBadge("diagGasBadge", "Offline", "offline");
+    setDiagBadge("diagDhtBadge", "Offline", "offline");
+    setDiagBadge("diagLdrBadge", "Offline", "offline");
+    setDiagBadge("diagLinkBadge", "Offline", "offline");
+    setDiagBadge("diagSummaryBadge", "Offline", "offline");
+    return;
+  }
+
+  let faults = 0;
+  // Gas Sensor
+  if ($("diagGasVal")) $("diagGasVal").textContent = `${Math.round(state.gas)} ADC${state.warmingUp ? " (Warming up)" : ""}`;
+  if (state.gasHealth === "GND_OPEN" || state.gas >= 4090) {
+    setDiagBadge("diagGasBadge", "Wiring Fault", "fault");
+    faults++;
+  } else if (state.gasHealth === "DISCONNECTED") {
+    setDiagBadge("diagGasBadge", "Disconnected", "warn");
+    faults++;
+  } else {
+    setDiagBadge("diagGasBadge", "Connected", "ok");
+  }
+
+  // DHT11
+  if (state.dhtOk && state.dhtHealth === "OK") {
+    if ($("diagDhtVal")) $("diagDhtVal").textContent = `${Number(state.tempC).toFixed(1)}°C · ${Math.round(state.humidity)}% RH`;
+    setDiagBadge("diagDhtBadge", state.heatAlert ? "Heat Alert" : "Connected", state.heatAlert ? "fault" : "ok");
+  } else {
+    if ($("diagDhtVal")) $("diagDhtVal").textContent = "Check P14 / 3V3";
+    setDiagBadge("diagDhtBadge", "Disconnected", "warn");
+    faults++;
+  }
+
+  // LDR
+  if (state.ldrHealth === "OK") {
+    if ($("diagLdrVal")) $("diagLdrVal").textContent = `${Math.round(state.lightPct)}% · ${state.lightState}`;
+    setDiagBadge("diagLdrBadge", "Connected", "ok");
+  } else {
+    if ($("diagLdrVal")) $("diagLdrVal").textContent = "Check P35 / 3V3";
+    setDiagBadge("diagLdrBadge", "Disconnected", "warn");
+    faults++;
+  }
+
+  // ESP32 Link
+  if ($("diagLinkVal")) $("diagLinkVal").textContent = activeSourceLabel();
+  setDiagBadge("diagLinkBadge", "Connected", "ok");
+
+  if (faults === 0) setDiagBadge("diagSummaryBadge", "All Healthy", "ok");
+  else setDiagBadge("diagSummaryBadge", `${faults} Issue${faults > 1 ? "s" : ""} Found`, "fault");
+}
+
+// Seamless Hero Wave starting from y=48 (where the spiral coral dot ends!)
+function drawHeroWave() {
+  const canvas = $("heroStreamChart");
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const pts = state.streamPoints;
+  const anchorY = h * (48 / 76); // Matches spiral coral dot exact vertical ratio on both desktop & mobile
+  const maxVal = Math.max(state.thresh * 1.25, ...pts, 1800);
+  const stepX = pts.length > 1 ? (w - 4) / (pts.length - 1) : w;
+  const topPad = Math.max(12, h * 0.28);
+  const botPad = Math.max(6, h * 0.14);
+  const usableH = Math.max(8, h - topPad - botPad);
+
+  ctx.beginPath();
+  pts.forEach((v, i) => {
+    const x = i * stepX;
+    const rawY = isLiveSource() ? (h - botPad) - (Math.min(v, maxVal) / maxVal) * usableH : anchorY;
+    const blend = Math.min(1, i / 5);
+    const y = anchorY * (1 - blend) + rawY * blend;
+    if (i === 0) ctx.moveTo(0, anchorY);
+    else ctx.lineTo(x, y);
+  });
+
+  ctx.strokeStyle = state.alarm && isLiveSource() ? "#d64c44" : "#2e2930";
+  ctx.lineWidth = 1.65;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  // Soft dot at the live tip
+  const lastVal = pts[pts.length - 1] || 0;
+  const tipY = isLiveSource() ? (h - botPad) - (Math.min(lastVal, maxVal) / maxVal) * usableH : anchorY;
+  ctx.beginPath();
+  ctx.arc(w - 4, tipY, 3.8, 0, Math.PI * 2);
+  ctx.fillStyle = state.alarm && isLiveSource() ? "#d64c44" : "#f08a5d";
+  ctx.fill();
+}
+
+function drawStreamChart(canvasId, points) {
+  const canvas = $(canvasId);
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const maxVal = Math.max(state.thresh * 1.25, ...points, 1800);
+  const padTop = 18;
+  const padBot = 14;
+  const plotH = h - padTop - padBot;
+  const toY = (v) => padTop + plotH - (Math.min(v, maxVal) / maxVal) * plotH;
+
+  // Subtle horizontal gridlines
+  ctx.strokeStyle = "rgba(82, 59, 86, 0.08)";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= 3; g++) {
+    const gy = padTop + (plotH * g) / 3;
+    ctx.beginPath();
+    ctx.moveTo(0, gy);
+    ctx.lineTo(w, gy);
+    ctx.stroke();
+  }
+
+  // Alarm threshold dashed line
+  const ty = toY(state.thresh);
+  ctx.save();
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle = "rgba(240, 138, 93, 0.78)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(0, ty);
+  ctx.lineTo(w, ty);
+  ctx.stroke();
+  ctx.fillStyle = "#b85832";
+  ctx.font = "700 10px system-ui, sans-serif";
+  ctx.fillText(`Limit ${state.thresh} ADC`, 6, Math.max(11, ty - 5));
+  ctx.restore();
+
+  if (!points.length) return;
+  const stepX = points.length > 1 ? w / (points.length - 1) : w;
+  const coords = points.map((v, i) => ({ x: i * stepX, y: toY(v), v }));
+
+  // Smooth spline path
+  ctx.beginPath();
+  ctx.moveTo(coords[0].x, coords[0].y);
+  for (let i = 0; i < coords.length - 1; i++) {
+    const curr = coords[i];
+    const next = coords[i + 1];
+    const mx = (curr.x + next.x) / 2;
+    const my = (curr.y + next.y) / 2;
+    ctx.quadraticCurveTo(curr.x, curr.y, mx, my);
+  }
+  const lastPt = coords[coords.length - 1];
+  ctx.lineTo(lastPt.x, lastPt.y);
+
+  const isHistory = canvasId === "historyChart";
+  const strokeColor = state.alarm && isLiveSource() && !isHistory ? "#d64c44" : (isHistory ? "#523b56" : "#3f5851");
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 2.6;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  if (state.alarm && isLiveSource() && !isHistory) {
+    grad.addColorStop(0, "rgba(214, 76, 68, 0.26)");
+    grad.addColorStop(1, "rgba(214, 76, 68, 0.0)");
+  } else if (isHistory) {
+    grad.addColorStop(0, "rgba(82, 59, 86, 0.22)");
+    grad.addColorStop(0.65, "rgba(153, 184, 180, 0.14)");
+    grad.addColorStop(1, "rgba(153, 184, 180, 0.0)");
+  } else {
+    grad.addColorStop(0, "rgba(153, 184, 180, 0.34)");
+    grad.addColorStop(1, "rgba(153, 184, 180, 0.0)");
+  }
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Peak dot highlight
+  let peakPt = coords[0];
+  coords.forEach((p) => { if (p.v > peakPt.v) peakPt = p; });
+  if (peakPt.v > 0) {
+    ctx.beginPath();
+    ctx.arc(peakPt.x, peakPt.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#f08a5d";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+  }
+}
+
+function drawHistoryDistChart(rowsInput = null) {
+  const canvas = $("historyDistChart");
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const rows = Array.isArray(rowsInput) ? rowsInput : getHistoryForPeriod();
+  const total = rows.length;
+  let safe = 0;
+  let elevated = 0;
+  let alarm = 0;
+  rows.forEach((r) => {
+    if (r.status === "ALARM" || r.adc >= state.thresh) alarm++;
+    else if (r.adc >= state.thresh * 0.72) elevated++;
+    else safe++;
+  });
+
+  const hint = $("distSummaryHint");
+  if (hint) hint.textContent = total ? `${Math.round((safe / total) * 100)}% Safe` : "No samples yet";
+
+  const items = [
+    { label: "Safe Air", count: safe, color: "#7ba59e", bg: "#dce9e6" },
+    { label: "Elevated", count: elevated, color: "#e5ac8c", bg: "#f4e5dc" },
+    { label: "Gas Alarm", count: alarm, color: "#d64c44", bg: "#f6dedd" },
+  ];
+
+  const padX = 8;
+  const rowH = (h - 22) / 3;
+  const barW = w - padX * 2;
+
+  items.forEach((it, idx) => {
+    const y = 12 + idx * rowH;
+    const pct = total ? Math.round((it.count / total) * 100) : 0;
+
+    ctx.fillStyle = "#232026";
+    ctx.font = "700 12px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(it.label, padX, y + 12);
+
+    ctx.fillStyle = "#5d6169";
+    ctx.font = "700 11.5px system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`${pct}% (${it.count})`, w - padX, y + 12);
+
+    const trackY = y + 20;
+    const trackH = 14;
+    const r = 7;
+    ctx.fillStyle = it.bg;
+    ctx.beginPath();
+    ctx.roundRect(padX, trackY, barW, trackH, r);
+    ctx.fill();
+
+    const fillW = total ? Math.max(pct > 0 ? 14 : 0, (barW * pct) / 100) : 0;
+    if (fillW > 0) {
+      ctx.fillStyle = it.color;
+      ctx.beginPath();
+      ctx.roundRect(padX, trackY, fillW, trackH, r);
+      ctx.fill();
+    }
+  });
+  ctx.textAlign = "left";
+}
+
+function drawChatChartCanvas(canvas, chartData) {
+  if (!canvas || !chartData) return;
+  const pts = chartData.points && chartData.points.length ? chartData.points : [0, 0];
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth || 320;
+  const h = canvas.clientHeight || 120;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const thresh = chartData.thresh || state.thresh;
+  const maxVal = Math.max(thresh * 1.2, ...pts, 1800);
+  const padY = 14;
+  const plotH = h - padY * 2;
+  const toY = (v) => padY + plotH - (Math.min(v, maxVal) / maxVal) * plotH;
+
+  // Threshold dashed line
+  const ty = toY(thresh);
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(214, 76, 68, 0.55)";
+  ctx.beginPath();
+  ctx.moveTo(0, ty);
+  ctx.lineTo(w, ty);
+  ctx.stroke();
+  ctx.restore();
+
+  const stepX = pts.length > 1 ? w / (pts.length - 1) : w;
+  ctx.beginPath();
+  pts.forEach((v, i) => {
+    const x = i * stepX;
+    const y = toY(v);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = "#523b56";
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(240, 138, 93, 0.25)");
+  grad.addColorStop(1, "rgba(240, 138, 93, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Highlight peak dot
+  let maxIdx = 0;
+  pts.forEach((v, i) => { if (v > pts[maxIdx]) maxIdx = i; });
+  if (pts[maxIdx] > 0) {
+    ctx.beginPath();
+    ctx.arc(maxIdx * stepX, toY(pts[maxIdx]), 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#f08a5d";
+    ctx.fill();
+  }
+}
+
+/* ==================== SMART AI SESSIONS (NO EMPTY DUPLICATES) ==================== */
+function sessionHasUserMessage(sess) {
+  return Boolean(sess && Array.isArray(sess.messages) && sess.messages.some((m) => m.role === "user"));
+}
+
+function updateNewSessionBtnState() {
+  const btn = $("newSessionBtn");
+  if (!btn) return;
+  const cur = getActiveSession();
+  btn.disabled = !sessionHasUserMessage(cur);
+}
+
+function loadSessions() {
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSIONS);
+    state.sessions = raw ? JSON.parse(raw) : [];
+  } catch (_) {
+    state.sessions = [];
+  }
+  let seenEmpty = false;
+  state.sessions = state.sessions.filter((s) => {
+    if (sessionHasUserMessage(s)) return true;
+    if (!seenEmpty) { seenEmpty = true; return true; }
+    return false;
+  });
+  if (!state.sessions.length) createNewSession(false, true);
+  else state.activeSessionId = state.sessions[0].id;
+  renderSessions();
+  renderActiveChat();
+  updateNewSessionBtnState();
+}
+
+function saveSessions() {
+  try {
+    localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(state.sessions.slice(0, 20)));
+  } catch (_) {}
+}
+
+function createNewSession(render = true, force = false) {
+  const current = getActiveSession();
+  if (!force && current && !sessionHasUserMessage(current)) {
+    const drawer = $("sessionDrawer");
+    if (drawer) drawer.classList.remove("open");
+    if ($("chatInput")) $("chatInput").focus();
+    return;
+  }
+  const existingEmpty = state.sessions.find((x) => !sessionHasUserMessage(x));
+  if (!force && existingEmpty) {
+    state.activeSessionId = existingEmpty.id;
+  } else {
+    const s = {
+      id: "sess_" + Date.now(),
+      title: "New Chat",
+      messages: [
+        {
+          role: "assistant",
+          content: `Hi ${getUserName()}! I am HomeSaver AI. Ask me to turn on the fan, open the servo window, check air safety, or chart today's gas stats.`,
+          actions: [],
+        },
+      ],
+    };
+    state.sessions.unshift(s);
+    state.activeSessionId = s.id;
+    saveSessions();
+  }
+  const drawer = $("sessionDrawer");
+  if (drawer) drawer.classList.remove("open");
+  if (render) {
+    renderSessions();
+    renderActiveChat();
+    updateNewSessionBtnState();
+    if ($("chatInput")) $("chatInput").focus();
+  }
+}
+
+function getActiveSession() {
+  return state.sessions.find((s) => s.id === state.activeSessionId) || state.sessions[0];
+}
+
+function renderSessions() {
+  const list = $("sessionList");
+  if (!list) return;
+  list.innerHTML = "";
+  state.sessions.forEach((s) => {
+    const item = document.createElement("div");
+    item.className = "session-item" + (s.id === state.activeSessionId ? " active" : "");
+    item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(s.title)}</span>`;
+    const del = document.createElement("button");
+    del.className = "session-del";
+    del.type = "button";
+    del.textContent = "×";
+    del.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      state.sessions = state.sessions.filter((x) => x.id !== s.id);
+      if (!state.sessions.length) createNewSession(false, true);
+      else if (state.activeSessionId === s.id) state.activeSessionId = state.sessions[0].id;
+      saveSessions();
+      renderSessions();
+      renderActiveChat();
+      updateNewSessionBtnState();
+    });
+    item.appendChild(del);
+    item.addEventListener("click", () => {
+      state.activeSessionId = s.id;
+      if ($("sessionDrawer")) $("sessionDrawer").classList.remove("open");
+      renderSessions();
+      renderActiveChat();
+      updateNewSessionBtnState();
+    });
+    list.appendChild(item);
+  });
+}
+
+function renderActiveChat() {
+  const box = $("chatBox");
+  const sess = getActiveSession();
+  if (!box || !sess) return;
+  updateNewSessionBtnState();
+  box.innerHTML = "";
+  sess.messages.forEach((m) => {
+    const div = document.createElement("div");
+    const isAr = /[\u0600-\u06FF]/.test(m.content || "");
+    div.lang = isAr ? "ar" : "en";
+    div.dir = isAr ? "rtl" : "ltr";
+    div.className = "msg " + (m.role === "user" ? "user" : "ai");
+    if (m.role === "assistant") {
+      const hwActs = (m.actions || []).filter((a) => a !== "SHOW_CHART" && !a.startsWith("UI:HELP") && !a.startsWith("UI:REPORT") && a !== "UI:DIAGNOSTICS");
+      const pills = hwActs.map((a) => `<span class="action-pill">${escapeHtml(a)}</span>`).join("");
+      div.innerHTML = `<div class="msg-meta"><span class="ai-water-orb sm"></span><span>HomeSaver AI</span></div><div>${escapeHtml(m.content)}</div>${pills ? `<div>${pills}</div>` : ""}`;
+      if (Array.isArray(m.proposedActions) && m.proposedActions.length) {
+        const wrap = document.createElement("div");
+        wrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;";
+        m.proposedActions.forEach((cmd) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "action-pill";
+          b.style.cssText = "cursor:pointer;border:1px solid #d97706;background:#fef3c7;color:#92400e;font-weight:700;";
+          b.textContent = `Confirm: ${cmd}`;
+          b.onclick = async () => {
+            b.disabled = true;
+            b.textContent = `Sending: ${cmd}...`;
+            try {
+              await sendCommand(`CONFIRM:${cmd}`);
+              b.textContent = `Sent: ${cmd}`;
+              b.style.cssText = "cursor:default;border:1px solid #059669;background:#d1fae5;color:#065f46;font-weight:700;";
+            } catch (_) {
+              b.disabled = false;
+              b.textContent = `Retry: ${cmd}`;
+            }
+          };
+          wrap.appendChild(b);
+        });
+        div.appendChild(wrap);
+      }
+      if (m.chartData) {
+        const cd = m.chartData;
+        const card = document.createElement("div");
+        card.className = "chat-chart-card";
+        const kpiRow = cd.safetyScore !== undefined
+          ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;font-size:11px;text-align:center">
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.safetyScore}%</strong><div style="opacity:.7">Safety</div></div>
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.gas} ADC · ${cd.lel}%</strong><div style="opacity:.7">Gas / LEL</div></div>
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.dhtOk ? cd.tempC + "°C · " + cd.humidity + "%" : "--"}</strong><div style="opacity:.7">Temp / RH</div></div>
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.lightPct}%</strong><div style="opacity:.7">Light (${escapeHtml(cd.lightState || "")})</div></div>
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.avg} ADC</strong><div style="opacity:.7">Today Avg</div></div>
+               <div style="background:rgba(255,255,255,0.72);padding:5px 4px;border-radius:8px"><strong>${cd.alarms} Alerts</strong><div style="opacity:.7">${cd.fanOn ? "Fan ON" : "Fan OFF"} · ${cd.windowOpen ? "Win 90°" : "Win 0°"}</div></div>
+             </div>`
+          : "";
+        card.innerHTML = `
+          <div class="chat-chart-head">
+            <span>Live Home Safety Report &amp; Gas Graph</span>
+            <span>Peak: ${cd.peak} ADC (${escapeHtml(cd.peakTime)})</span>
+          </div>
+          ${kpiRow}
+          <canvas class="chat-chart-canvas"></canvas>
+        `;
+        div.appendChild(card);
+        requestAnimationFrame(() => drawChatChartCanvas(card.querySelector("canvas"), cd));
+      }
+    } else {
+      div.textContent = m.content;
+    }
+    box.appendChild(div);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+function setAiWindowMode(mode) {
+  state.aiMode = mode;
+  const isCall = mode === "call";
+  $("chatModePanel").style.display = isCall ? "none" : "flex";
+  $("callModePanel").classList.toggle("active", isCall);
+  const toggleBtn = $("toggleCallModeBtn");
+  if (toggleBtn) toggleBtn.textContent = isCall ? "Back to Chat" : "Voice Call";
+  if (!isCall && callState.active) stopVoiceCall(false);
+}
+
+/* ==================== AI BACKEND + INSTANT FALLBACK ==================== */
+async function checkAiStatus() {
+  try {
+    const res = await apiFetch("/api/ai/status");
+    const data = await res.json();
+    state.aiOnline = Boolean(data.online);
+  } catch (_) {
+    state.aiOnline = false;
+  }
+  $("aiDot").className = "dot " + (state.aiOnline ? "online" : "warn");
+  $("aiStatusText").textContent = "HomeSaver AI";
+  $("aiWindowStatusMeta").textContent = state.aiOnline ? "Smart Safety Brain • Online" : "Smart Safety Brain • Ready";
+}
+
+function buildTelemetryPayload() {
+  const live = isLiveSource();
+  return {
+    connected: live,
+    source: activeSourceLabel(),
+    adc: live ? Math.round(state.gas) : 0,
+    gas: live ? Math.round(state.gas) : 0,
+    baseline: live ? Math.round(state.base) : 0,
+    base: live ? Math.round(state.base) : 0,
+    thresh: state.thresh,
+    thOff: state.thOff,
+    seq: state.seq,
+    ppm: live ? state.ppm : 0,
+    lel: live ? state.lel : 0,
+    slope: live ? state.slope : 0,
+    peak: live ? state.peak : 0,
+    safetyScore: live ? state.safetyScore : 0,
+    fanMode: state.fanMode,
+    fanOn: state.fanOn,
+    windowMode: state.windowMode,
+    windowOpen: state.windowOpen,
+    buzzerOn: state.buzzerOn,
+    emergency: state.emergency,
+    alarm: state.alarm,
+    preAlarm: live ? state.preAlarm : false,
+    fault: live ? state.fault : false,
+    tempC: live ? state.tempC : 0,
+    humidity: live ? state.humidity : 0,
+    dhtOk: live ? state.dhtOk : false,
+    lightPct: live ? state.lightPct : 0,
+    lightState: live ? state.lightState : "Dark",
+    lightRaw: live ? state.lightRaw : 0,
+    heatAlert: live ? state.heatAlert : false,
+    warmingUp: live ? state.warmingUp : false,
+    gasHealth: live ? state.gasHealth : "OK",
+    dhtHealth: live ? state.dhtHealth : "DISCONNECTED",
+    ldrHealth: live ? state.ldrHealth : "OK",
+    todayStats: computeTodayStats(),
+  };
+}
+
+function localSmartFallback(userMsg) {
+  const raw = String(userMsg || "");
+  const ar = /[\u0600-\u06FF]/.test(raw);
+  const full = raw.toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ئ/g, "ي").replace(/ؤ/g, "و");
+  const clauses = full.split(/(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|تقفل|سكر|وقف|خلي|اعمل|هات|جيب|وريني|عايز|ابعت|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))/);
+  const actions = [];
+
+  const parseClause = (m) => {
+    const t = (m || "").trim();
+    if (!t) return;
+    if (/commands list|what commands|what can you do|ايه الاوامر|قائمه الاوامر|قايمه الاوامر|الاوامر المتاحه|تقدر تعمل ايه/.test(t)) {
+      actions.push("UI:HELP_COMMANDS");
+      return;
+    }
+    if (/chart|graph|stat|history|today|report|summary|percentage|رسم|احصاييات|احصايات|النهارده|تقرير|تقارير|ملخص|نسب|نسبه|النسب|سجل/.test(t)) {
+      actions.push("SHOW_CHART");
+    }
+    // Allow polite command requests even if ending in ? / ؟
+    const isPolite = /^(?:can you|could you|would you|please|ممكن|تقدر|ينفع|لو سمحت|من فضلك|يا ريت|ياريت|عايزك|عاوزك)\b/.test(t)
+      && !/\b(?:explain|tell me about|تشرح|تحكيلي|تقولي عن)\b/.test(t);
+    if (!isPolite && (/[?؟]$/.test(t) || /^(is |are |what |how |why |tell me |check |هل |ايه |ما |في )/.test(t))) return;
+    if (/\b(do not|don't|dont|never)\b|متشغلش|ماتشغلش|متفتحش|ماتفتحش|متقفلش|ماتقفلش|متفصلش|بلاش|اوعي|لا ت/.test(t)) return;
+
+    if (/export csv|download csv|صدر csv|حمل السجل|نزل السجل/.test(t)) actions.push("UI:EXPORT_CSV");
+    if (/print report|اطبع التقرير|طباعه التقرير/.test(t)) actions.push("UI:PRINT_REPORT");
+    if (/open logs|open history|افتح السجل|افتح السجلات/.test(t)) actions.push("UI:OPEN_LOGS");
+    if (/open hub|open controls|افتح لوحه التحكم/.test(t)) actions.push("UI:OPEN_HUB");
+    if (/test phone alert|test push|جرب تنبيه الموبايل|ابعت اشعار تجريبي/.test(t)) actions.push("UI:TEST_PHONE_ALERT");
+
+    if (/\b(reset|restart|back to normal)\b|ريست|اعاده ضبط|رجع النظام|وقف الاختبار|اقفل التست|الغي الانذار|الغي الانزار/.test(t)) actions.push("RESET");
+    if (/\b(acknowledge|ack alarm|ack)\b|اكد الانذار|شوفت الانذار|استلمت الانذار/.test(t)) actions.push("ACK_ALARM");
+    if (/\b(simulate|gas leak test|demo leak)\b|محاكاه|تست غاز|جرب تسريب|نظام التست|اختبار السيستم/.test(t)) {
+      actions.push(/\b(stop|off|cancel)\b|وقف|اقفل|اطفي|الغي/.test(t) ? "RESET" : "SIM_GAS_LEAK");
+    }
+    if (/ventilate|air out|vent everything|هوي البيت|هوي الشقه|هوي المكان|تهويه كامله/.test(t)) { actions.push("FAN:ON", "WINDOW:OPEN"); }
+    if (/close everything|turn everything off|shut everything|اقفل كل حاجه|اطفي كل حاجه|وقف كل حاجه/.test(t)) { actions.push("FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"); }
+    if (/all auto|everything auto|خلي كله اوتو|خلي كل حاجه اوتو|خلي كله تلقايي/.test(t)) { actions.push("FAN:AUTO", "WINDOW:AUTO"); }
+    if (/\b(emergency|evacuate|lockdown)\b|طواري/.test(t)) {
+      actions.push(/\b(off|stop|clear|safe)\b|اقفل|تقفل|وقف|اطفي|الغي/.test(t) ? "EMERGENCY:OFF" : "EMERGENCY:ON");
+    }
+    if (/sleep mode|night mode|وضع النوم|وضع الليل/.test(t)) actions.push("THRESH:1100", "FAN:AUTO", "WINDOW:AUTO");
+    else if (/kitchen mode|cooking mode|وضع المطبخ|وضع الطبخ/.test(t)) actions.push("THRESH:1650", "FAN:AUTO");
+    else if (/away mode|وضع خارج البيت|وضع السفر/.test(t)) actions.push("THRESH:1250", "FAN:AUTO", "WINDOW:AUTO");
+    else if (/normal mode|default mode|الوضع العادي|وضع عادي/.test(t)) actions.push("THRESH:1500", "FAN:AUTO", "WINDOW:AUTO");
+
+    if (/relay low|active low|ريلاي لو/.test(t)) actions.push("RELAY:LOW");
+    else if (/relay high|active high|ريلاي هاي/.test(t)) actions.push("RELAY:HIGH");
+    else if (/flip relay|relay polarity|invert relay|اقلب الريلاي|اعكس الريلاي/.test(t)) actions.push("RELAY:FLIP");
+    if (/full test|hardware test|full check|test all|اختبار كامل|تست كامل/.test(t)) actions.push("HARDWARE_TEST");
+
+    if (/window|servo|shutter|شباك|نافذه|هوايه|سيرفو|شاتر/.test(t)) {
+      actions.push(/test|تست|جرب/.test(t) ? "TEST_SERVO" : /close|shut|off|اقفل|تقفل|سكر|قفل|مقفول/.test(t) ? "WINDOW:CLOSE" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "WINDOW:AUTO" : "WINDOW:OPEN");
+    }
+    if (/buzzer|buzz|beep|siren|بازر|بازار|بزر|بزار|جرس|صفاره|سارينه|سرينه|الصوت/.test(t)) {
+      if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) {
+        actions.push("BUZZER:MUTE");
+      } else if (/off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|توقف|اقفل|تقفل|اقفله|اطفيه|طفيه|وقفه/.test(t)) {
+        actions.push("BUZZER:OFF");
+      } else if (/test|تست|جرب/.test(t)) {
+        actions.push("TEST_BUZZER");
+      } else {
+        actions.push("BUZZER:ON");
+      }
+    } else if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) {
+      actions.push("BUZZER:MUTE");
+    } else if (/\b(turn it off|stop it|shut it off)\b|اقفله|اطفيه|طفيه|وقفه|افصله/.test(t)) {
+      if (state.buzzerOn) actions.push("BUZZER:OFF");
+      else if (state.windowOpen) actions.push("WINDOW:CLOSE");
+      else if (state.fanOn) actions.push("FAN:OFF");
+    }
+    if (/fan|exhaust|مروحه|شفاط|تهويه/.test(t)) {
+      actions.push(/test|تست|جرب/.test(t) ? "TEST_FAN" : /off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|اقفل|تقفل/.test(t) ? "FAN:OFF" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "FAN:AUTO" : "FAN:ON");
+    }
+    if (/calibrat|baseline|عاير|معايره/.test(t)) actions.push("CALIBRATE");
+    if (/threshold|limit|حد الغاز|حد الانذار|حد الانزار|الحد/.test(t)) {
+      const num = t.match(/\b(\d{2,4})\b/);
+      if (/raise|increase|زود|ارفع|علي/.test(t)) {
+        const d = num ? parseInt(num[1], 10) : 150;
+        actions.push(`THRESH:${Math.max(400, Math.min(2500, (state.thresh || 1500) + d))}`);
+      } else if (/lower|decrease|قلل|نزل|وطي/.test(t)) {
+        const d = num ? parseInt(num[1], 10) : 150;
+        actions.push(`THRESH:${Math.max(400, Math.min(2500, (state.thresh || 1500) - d))}`);
+      } else if (num && num[1].length >= 3) {
+        actions.push(`THRESH:${Math.max(400, Math.min(2500, parseInt(num[1], 10)))}`);
+      }
+    }
+  };
+
+  clauses.forEach(parseClause);
+  const uniqActions = Array.from(new Set(actions));
+  const m = full;
+
+  const live = isLiveSource();
+  const st = computeTodayStats();
+
+  if (uniqActions.includes("UI:HELP_COMMANDS")) {
+    return {
+      actions: uniqActions,
+      reply: ar
+        ? "أقدر أنفذ: شغل/اقفل/اسكت البزر، شغل/اقفل/أوتو المروحة، افتح/اقفل/أوتو الشباك، هوي البيت، اقفل كل حاجة، وضع النوم/المطبخ/خارج البيت/العادي، تغيير حد الغاز، معايرة، اختبار كامل، وتقرير النهاردة بالرسم البياني."
+        : "I can execute: buzzer on/off/mute, fan on/off/auto, window open/close/auto, ventilate house, close everything, sleep/kitchen/away/normal modes, threshold adjustments, calibrate, hardware test, and today's report with chart.",
+    };
+  }
+
+  if (uniqActions.includes("SIM_GAS_LEAK")) {
+    return {
+      actions: uniqActions,
+      reply: ar
+        ? "تم تشغيل اختبار تسريب الغاز التجريبي (TEST MODE) على لوحة التحكم فقط."
+        : "Demo gas leak simulation (TEST MODE) started locally on the dashboard.",
+    };
+  }
+
+  if (uniqActions.includes("SHOW_CHART")) {
+    return {
+      actions: uniqActions,
+      reply: ar
+        ? (st.count ? `ملخص اليوم: ${st.count} قراءة، المتوسط ${st.avg} ADC، أعلى قمة ${st.peak} ADC الساعة ${st.peakTime} (${st.alarms} إنذار).` : "لا توجد قراءات مسجلة اليوم بعد.")
+        : (st.count ? `Today's stats: ${st.count} samples, average ${st.avg} ADC, peak ${st.peak} ADC at ${st.peakTime} (${st.alarms} alarms).` : "No readings recorded today yet."),
+    };
+  }
+
+  const hw = uniqActions.filter((a) => a !== "SHOW_CHART");
+  const hwOnly = hw.filter((a) => !a.startsWith("UI:") && a !== "ACK_ALARM" && a !== "SIM_GAS_LEAK");
+  if (hwOnly.length && !live) {
+    return {
+      actions: uniqActions.filter((a) => !hwOnly.includes(a)),
+      reply: ar
+        ? `الـ ESP32 غير متصل حالياً، فمش هقدر أنفذ (${hwOnly.join("، ")}). وصّله بالبلوتوث أو الـ USB من صفحة Settings & Hub (أو فعّل Demo Sim للتجربة).`
+        : `Your ESP32 is not connected right now, so I can't execute (${hwOnly.join(", ")}). Connect via Bluetooth or USB in Settings & Hub (or enable Demo Sim to test).`,
+    };
+  }
+  if (hw.length) {
+    return {
+      actions: uniqActions,
+      reply: ar ? `تم تنفيذ ${hw.join("، ")} فوراً على السيستم.` : `Done, I executed ${hw.join(", ")} on your HomeSaver system.`,
+    };
+  }
+
+  if (/weather|forecast|wind|pressure|aqi|air quality|outside|outdoor|morning|briefing|الطقس|طقس|الجو|الرياح|رياح|الهواء|الضغط|جوده الهواء|برا|بره|صباح|مساء|ازيك|عامل ايه|اخبار البيت/.test(m)) {
+    const wx = state.weather;
+    const gr = state.weatherGreeting;
+    if (wx && wx.available) {
+      return {
+        actions: uniqActions,
+        reply: ar
+          ? `${gr?.titleAr || getTimeAwareGreeting(true)} ${gr?.shortAr || `الطقس ${wx.conditionAr} ${wx.tempC}°C، الرياح ${wx.windKmh} كم/س، الضغط ${wx.pressureHpa} hPa.`}`
+          : `${gr?.titleEn || getTimeAwareGreeting(false)} ${gr?.shortEn || `${wx.conditionEn} ${wx.tempC}°C, wind ${wx.windKmh} km/h, pressure ${wx.pressureHpa} hPa.`}`,
+      };
+    }
+  }
+
+  if (live && /temp|heat|hot|humid|climate|dht|حراره|الجو|رطوبه/.test(m)) {
+    return {
+      actions: [],
+      reply: state.dhtOk
+        ? (ar ? `درجة الحرارة الآن ${Number(state.tempC).toFixed(1)}°C ونسبة الرطوبة ${Math.round(state.humidity)}%.` : `Room temperature is ${Number(state.tempC).toFixed(1)} C with ${Math.round(state.humidity)}% humidity.`)
+        : (ar ? "حساس الحرارة DHT11 غير متصل على GPIO 14." : "DHT11 on GPIO 14 is not responding."),
+    };
+  }
+
+  if (live && /light|bright|dark|dim|ldr|اضاءه|نور|ضلمه/.test(m)) {
+    return {
+      actions: [],
+      reply: state.ldrHealth === "OK"
+        ? (ar ? `نسبة الإضاءة الآن ${Math.round(state.lightPct)}% (${state.lightState}).` : `Ambient light is ${Math.round(state.lightPct)}% (${state.lightState}).`)
+        : (ar ? "حساس الإضاءة LDR غير متصل على GPIO 35." : "LDR on GPIO 35 appears disconnected."),
+    };
+  }
+
+  return {
+    actions: [],
+    reply: live
+      ? (ar
+        ? `البيت الآن: الغاز ${Math.round(state.gas)} ADC (${state.ppm} ppm)، الحرارة ${state.dhtOk ? Number(state.tempC).toFixed(1) + "°C" : "غير متصل"}، الرطوبة ${Math.round(state.humidity)}%، الإضاءة ${Math.round(state.lightPct)}%، المروحة ${state.fanOn ? "شغالة" : "مطفية"}، الشباك ${state.windowOpen ? "مفتوح" : "مقفول"}.`
+        : `Gas is ${Math.round(state.gas)} ADC (${state.ppm} ppm), temp is ${state.dhtOk ? Number(state.tempC).toFixed(1) + " C" : "offline"}, light is ${Math.round(state.lightPct)}% (${state.lightState}), fan is ${state.fanOn ? "on" : "off"}, and window is ${state.windowOpen ? "open" : "closed"}.`)
+      : (ar ? "الـ ESP32 غير متصل حالياً." : "ESP32 is currently disconnected (0 ADC)."),
+  };
+}
+
+async function queryCopilot(text, fromVoice = false) {
+  const msg = String(text || "").trim();
+  if (!msg) return null;
+
+  const sess = getActiveSession();
+  if (sess.messages.length === 1 && sess.title === "New Chat") {
+    sess.title = msg.slice(0, 26);
+  }
+  sess.messages.push({ role: "user", content: msg });
+  saveSessions();
+  renderSessions();
+  renderActiveChat();
+
+  const box = $("chatBox");
+  let typingEl = null;
+  if (box) {
+    typingEl = document.createElement("div");
+    typingEl.className = "msg ai typing";
+    typingEl.innerHTML = '<div class="msg-meta"><span class="ai-water-orb sm"></span><span>HomeSaver AI</span></div><div>Thinking...</div>';
+    box.appendChild(typingEl);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  const history = sess.messages.slice(-8).map((m) => ({ role: m.role, content: m.content }));
+  let reply = "";
+  let actions = [];
+  let proposedActions = [];
+  let serverDispatched = false;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const res = await apiFetch("/api/copilot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: msg, telemetry: buildTelemetryPayload(), history }),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    reply = (data.reply || "").trim();
+    actions = Array.isArray(data.actions) ? data.actions : [];
+    proposedActions = Array.isArray(data.proposedActions) ? data.proposedActions : [];
+    serverDispatched = Boolean(data.serverDispatched);
+    if (!reply) throw new Error("Empty reply");
+  } catch (_) {
+    const fb = localSmartFallback(msg);
+    reply = fb.reply;
+    actions = fb.actions;
+  } finally {
+    clearTimeout(timer);
+    if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
+  }
+
+  for (const act of actions) {
+    if (act === "SIM_GAS_LEAK") { triggerRealisticGasTest(true); }
+    else if (act === "SHOW_CHART" || act === "UI:HELP_COMMANDS" || act.startsWith("UI:REPORT") || act === "UI:DIAGNOSTICS") { /* rendered in chat */ }
+    else if (act === "UI:EXPORT_CSV") { exportHistoryCsv(); }
+    else if (act === "UI:PRINT_REPORT") { openPrintableSafetyReport(); }
+    else if (act === "UI:OPEN_LOGS") { closeAiWindow(); switchView("view-logs"); }
+    else if (act === "UI:OPEN_HUB") { closeAiWindow(); switchView("view-ble"); }
+    else if (act === "UI:TEST_PHONE_ALERT") { sendRemotePhoneTestAlert(); }
+    else if (act === "UI:LANG_AR") { callState.lang = "ar-EG"; logEvent("AI", "Voice language set to Arabic (ar-EG)"); }
+    else if (act === "UI:LANG_EN") { callState.lang = "en-US"; logEvent("AI", "Voice language set to English (en-US)"); }
+    else if (act === "UI:WEB_BEEP_OFF") { state.webBeep = false; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: OFF"; }
+    else if (act === "UI:WEB_BEEP_ON") { state.webBeep = true; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: ON"; }
+    else if (act === "UI:NEW_CHAT") { createNewSession(true, false); }
+    else if (!serverDispatched) {
+      if (act === "RESET" || act === "EMERGENCY:OFF") triggerRealisticGasTest(false);
+      await sendCommand(act);
+    }
+  }
+
+  let chartData = null;
+  if (actions.includes("SHOW_CHART")) {
+    const st = computeTodayStats();
+    const pts = state.history.length ? state.history.slice(-40).map((r) => r.adc) : state.streamPoints.slice(-24);
+    chartData = {
+      points: pts,
+      peak: st.peak || Math.round(state.peak),
+      peakTime: st.peakTime || "--",
+      avg: st.avg || Math.round(state.gas),
+      alarms: st.alarms || 0,
+      thresh: state.thresh,
+      gas: Math.round(state.gas),
+      ppm: state.ppm,
+      lel: Number(state.lel || 0).toFixed(1),
+      safetyScore: state.safetyScore,
+      tempC: Number(state.tempC || 0).toFixed(1),
+      humidity: Math.round(state.humidity || 0),
+      dhtOk: state.dhtOk,
+      lightPct: Math.round(state.lightPct || 0),
+      lightState: state.lightState,
+      fanOn: state.fanOn,
+      windowOpen: state.windowOpen,
+    };
+  }
+
+  sess.messages.push({ role: "assistant", content: reply, actions, proposedActions, chartData });
+  saveSessions();
+  renderActiveChat();
+  logEvent("AI", fromVoice ? "Voice reply" : "Chat reply");
+  return { reply, actions };
+}
+
+/* ==================== HARDENED LIVE VOICE CALL & FLOATING PILL ENGINE ==================== */
+function loadVoices() {
+  if ("speechSynthesis" in window) callState.voices = window.speechSynthesis.getVoices() || [];
+}
+
+function pickBestHumanVoice(isAr = false) {
+  const voices = callState.voices.length ? callState.voices : (window.speechSynthesis ? window.speechSynthesis.getVoices() : []);
+  if (!voices.length) return null;
+  if (isAr) {
+    return (
+      voices.find((v) => /^ar-EG/i.test(v.lang) && /natural|neural|salma|shakir|online/i.test(v.name)) ||
+      voices.find((v) => /^ar/i.test(v.lang) && /natural|neural|online|google/i.test(v.name)) ||
+      voices.find((v) => /^ar-EG/i.test(v.lang)) ||
+      voices.find((v) => /^ar/i.test(v.lang)) ||
+      null
+    );
+  }
+  return (
+    voices.find((v) => /en/i.test(v.lang) && /natural|neural|ava|aria|jenny|guy|google us english|samantha/i.test(v.name)) ||
+    voices.find((v) => /en-US/i.test(v.lang)) ||
+    null
+  );
+}
+
+function setVoicePillText(text) {
+  const el = $("voicePillText");
+  if (el && text) el.textContent = text;
+}
+
+function setCallPhase(phase, statusText) {
+  callState.phase = phase;
+  const orb = $("callOrb");
+  const pill = $("voicePill");
+  [orb, pill].forEach((node) => {
+    if (!node) return;
+    node.classList.remove("listening", "thinking", "speaking");
+    if (phase === "LISTENING") node.classList.add("listening");
+    else if (phase === "THINKING") node.classList.add("thinking");
+    else if (phase === "SPEAKING") node.classList.add("speaking");
+  });
+  if (statusText && $("callStatus")) $("callStatus").textContent = statusText;
+  if (statusText && $("voicePillStatus")) $("voicePillStatus").textContent = statusText;
+}
+
+function clearCallTimers() {
+  if (callState.restartTimer) { clearTimeout(callState.restartTimer); callState.restartTimer = null; }
+  if (callState.ttsWatchdog) { clearTimeout(callState.ttsWatchdog); callState.ttsWatchdog = null; }
+}
+
+function stopRecognitionSafe() {
+  if (callState.recognition) {
+    try { callState.recognition.onresult = null; } catch (_) {}
+    try { callState.recognition.onerror = null; } catch (_) {}
+    try { callState.recognition.onend = null; } catch (_) {}
+    try { callState.recognition.abort(); } catch (_) {}
+    callState.recognition = null;
+  }
+}
+
+function stopSpeechSafe() {
+  callState.speakGen += 1;
+  clearTimeout(callState.ttsWatchdog);
+  callState.ttsWatchdog = null;
+  callState.ttsAnalyser = null;
+  if (callState.currentAudio) {
+    try { callState.currentAudio.pause(); } catch (_) {}
+    try { callState.currentAudio.onended = null; callState.currentAudio.onerror = null; } catch (_) {}
+    callState.currentAudio = null;
+  }
+  if (callState.currentAudioUrl) {
+    try { URL.revokeObjectURL(callState.currentAudioUrl); } catch (_) {}
+    callState.currentAudioUrl = null;
+  }
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+}
+
+function computeAnalyserRms(analyser) {
+  if (!analyser) return 0;
+  const buf = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(buf);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const v = (buf[i] - 128) / 128;
+    sum += v * v;
+  }
+  return Math.sqrt(sum / buf.length);
+}
+
+async function ensureMicAudioAnalyser() {
+  if (callState.micAnalyser && callState.micStream) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!callState.audioCtx && Ctx) callState.audioCtx = new Ctx();
+    if (callState.audioCtx && callState.audioCtx.state === "suspended") {
+      await callState.audioCtx.resume().catch(() => {});
+    }
+    if (callState.audioCtx) {
+      const src = callState.audioCtx.createMediaStreamSource(stream);
+      const an = callState.audioCtx.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.72;
+      src.connect(an);
+      callState.micStream = stream;
+      callState.micAnalyser = an;
+    }
+  } catch (_) {}
+}
+
+function stopMicAudioAnalyser() {
+  if (callState.rafId) { cancelAnimationFrame(callState.rafId); callState.rafId = null; }
+  if (callState.micStream) {
+    try { callState.micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    callState.micStream = null;
+  }
+  callState.micAnalyser = null;
+  callState.ttsAnalyser = null;
+  callState.smoothLevel = 0;
+  const pill = $("voicePill");
+  if (pill) pill.style.setProperty("--voice-level", "0");
+}
+
+function interruptAiAndListen() {
+  if (!callState.active) return;
+  stopSpeechSafe();
+  clearCallTimers();
+  callState.bargeHits = 0;
+  setCallPhase("LISTENING", "Listening...");
+  setVoicePillText("Listening...");
+  startListeningCycle();
+}
+
+function startVoiceVisualizerLoop() {
+  if (callState.rafId) return;
+  const tick = () => {
+    if (!callState.active) {
+      callState.rafId = null;
+      return;
+    }
+    let level = 0;
+    const micRms = computeAnalyserRms(callState.micAnalyser);
+    if (callState.phase === "LISTENING") {
+      level = Math.min(1, micRms * 5.2);
+    } else if (callState.phase === "SPEAKING") {
+      const ttsRms = computeAnalyserRms(callState.ttsAnalyser);
+      if (ttsRms > 0.002) {
+        level = Math.min(1, ttsRms * 4.6);
+      } else {
+        const t = performance.now() * 0.006;
+        level = 0.25 + 0.35 * Math.abs(Math.sin(t)) + 0.18 * Math.abs(Math.sin(t * 2.3));
+      }
+      // Real-time Barge-In: if user starts speaking over the AI, immediately silence AI & listen
+      if (callState.micAnalyser && (performance.now() - callState.speakStartedAt) > 450) {
+        if (micRms > 0.095) {
+          callState.bargeHits += 1;
+          if (callState.bargeHits >= 6) {
+            interruptAiAndListen();
+          }
+        } else {
+          callState.bargeHits = Math.max(0, callState.bargeHits - 1);
+        }
+      }
+    } else if (callState.phase === "THINKING") {
+      level = 0.16 + 0.14 * Math.abs(Math.sin(performance.now() * 0.004));
+    }
+    callState.smoothLevel = callState.smoothLevel * 0.72 + level * 0.28;
+    const pill = $("voicePill");
+    if (pill) pill.style.setProperty("--voice-level", callState.smoothLevel.toFixed(3));
+    callState.rafId = requestAnimationFrame(tick);
+  };
+  callState.rafId = requestAnimationFrame(tick);
+}
+
+function speakWithBrowserFallback(text, gen, doneOnce) {
+  if (gen !== callState.speakGen) return;
+  if (!("speechSynthesis" in window)) { doneOnce(); return; }
+  const isAr = /[\u0600-\u06FF]/.test(text);
+  const utter = new SpeechSynthesisUtterance(text);
+  const voice = pickBestHumanVoice(isAr);
+  if (voice) utter.voice = voice;
+  utter.lang = isAr ? "ar-EG" : "en-US";
+  utter.rate = isAr ? 1.02 : 1.0;
+  utter.pitch = 1.0;
+  utter.onend = doneOnce;
+  utter.onerror = doneOnce;
+  callState.ttsWatchdog = setTimeout(doneOnce, Math.max(5000, Math.min(28000, text.length * 85 + 2500)));
+  try { window.speechSynthesis.speak(utter); } catch (_) { doneOnce(); }
+}
+
+async function speakHuman(text, onDone) {
+  const finish = () => {
+    clearTimeout(callState.ttsWatchdog);
+    callState.ttsWatchdog = null;
+    callState.ttsAnalyser = null;
+    if (typeof onDone === "function") onDone();
+  };
+  if (!callState.ttsEnabled || !text) { finish(); return; }
+
+  stopRecognitionSafe();
+  stopSpeechSafe();
+  const gen = ++callState.speakGen;
+  callState.bargeHits = 0;
+  callState.speakStartedAt = performance.now();
+  setCallPhase("SPEAKING", "Speaking — speak to interrupt");
+
+  let ended = false;
+  const doneOnce = () => {
+    if (ended || gen !== callState.speakGen) return;
+    ended = true;
+    finish();
+  };
+
+  const isAr = /[\u0600-\u06FF]/.test(text);
+  try {
+    const res = await apiFetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang: isAr ? "ar-EG" : "en-US" }),
+    });
+    if (gen !== callState.speakGen) return;
+    if (res.ok) {
+      const blob = await res.blob();
+      if (gen !== callState.speakGen) return;
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      callState.currentAudio = audio;
+      callState.currentAudioUrl = url;
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!callState.audioCtx && Ctx) callState.audioCtx = new Ctx();
+        if (callState.audioCtx) {
+          if (callState.audioCtx.state === "suspended") await callState.audioCtx.resume().catch(() => {});
+          const src = callState.audioCtx.createMediaElementSource(audio);
+          const an = callState.audioCtx.createAnalyser();
+          an.fftSize = 256;
+          an.smoothingTimeConstant = 0.72;
+          src.connect(an);
+          an.connect(callState.audioCtx.destination);
+          callState.ttsAnalyser = an;
+        }
+      } catch (_) {}
+      audio.onended = doneOnce;
+      audio.onerror = () => speakWithBrowserFallback(text, gen, doneOnce);
+      callState.ttsWatchdog = setTimeout(doneOnce, Math.max(6000, Math.min(36000, text.length * 100 + 4000)));
+      callState.speakStartedAt = performance.now();
+      await audio.play();
+      return;
+    }
+  } catch (_) {}
+
+  speakWithBrowserFallback(text, gen, doneOnce);
+}
+
+function startListeningCycle() {
+  if (!callState.active || callState.phase === "SPEAKING" || callState.phase === "THINKING") return;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    setCallPhase("IDLE", "Voice mic requires Chrome or Edge");
+    setVoicePillText("Voice recognition requires Chrome or Edge.");
+    return;
+  }
+
+  stopRecognitionSafe();
+  const rec = new SR();
+  rec.lang = callState.lang;
+  rec.continuous = false;
+  rec.interimResults = true;
+  callState.recognition = rec;
+
+  let finalTranscript = "";
+  let handled = false;
+
+  rec.onstart = () => setCallPhase("LISTENING", "Listening...");
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      if (ev.results[i].isFinal) finalTranscript += ev.results[i][0].transcript;
+      else interim += ev.results[i][0].transcript;
+    }
+    const preview = (finalTranscript || interim).trim();
+    if (preview) {
+      if ($("callTranscript")) $("callTranscript").textContent = `You: ${preview}`;
+      setVoicePillText(preview);
+    }
+  };
+  rec.onerror = (ev) => {
+    if (!callState.active) return;
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+      setCallPhase("IDLE", "Microphone blocked");
+      setVoicePillText("Allow microphone permission in browser to talk.");
+      stopVoiceCall(true);
+    }
+  };
+  rec.onend = async () => {
+    if (!callState.active || handled) return;
+    const spoken = finalTranscript.trim();
+    if (spoken) {
+      handled = true;
+      await handleVoiceTurn(spoken);
+    } else if (callState.active && callState.phase === "LISTENING") {
+      callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 300);
+    }
+  };
+  try { rec.start(); } catch (_) {}
+}
+
+async function handleVoiceTurn(spokenText) {
+  stopRecognitionSafe();
+  setCallPhase("THINKING", "Thinking...");
+  if ($("callTranscript")) $("callTranscript").textContent = `You: ${spokenText}`;
+  setVoicePillText(spokenText);
+  const res = await queryCopilot(spokenText, true);
+  if (!res) { if (callState.active) startListeningCycle(); return; }
+  if ($("callTranscript")) $("callTranscript").textContent = `HomeSaver AI: ${res.reply}`;
+  setVoicePillText(res.reply);
+  speakHuman(res.reply, () => {
+    if (!callState.active) { setCallPhase("IDLE", "Tap Start Call to speak"); return; }
+    setCallPhase("LISTENING", "Listening...");
+    callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 350);
+  });
+}
+
+function updateVoicePillLangUI() {
+  const btn = $("voicePillLangBtn");
+  if (btn) btn.textContent = callState.lang.startsWith("ar") ? "AR" : "EN";
+}
+
+function openVoicePill() {
+  closeAiWindow();
+  const pill = $("voicePill");
+  if (!pill) return;
+  callState.pillOpen = true;
+  pill.classList.add("open");
+  pill.setAttribute("aria-hidden", "false");
+  updateVoicePillLangUI();
+  setVoicePillText(callState.lang.startsWith("ar") ? "اتكلم دلوقتي... سامعك" : "Speak naturally... I'm listening");
+  startVoiceCall();
+}
+
+function closeVoicePill() {
+  const pill = $("voicePill");
+  callState.pillOpen = false;
+  if (pill) {
+    pill.classList.remove("open", "listening", "thinking", "speaking");
+    pill.setAttribute("aria-hidden", "true");
+  }
+  stopVoiceCall(false);
+}
+
+function toggleVoicePill() {
+  if (callState.pillOpen) closeVoicePill();
+  else openVoicePill();
+}
+
+function startVoiceCall() {
+  callState.active = true;
+  if ($("callStartBtn")) $("callStartBtn").style.display = "none";
+  if ($("callEndBtn")) $("callEndBtn").style.display = "inline-flex";
+  if ($("callTranscript")) $("callTranscript").textContent = "Listening — speak naturally in Arabic or English.";
+  ensureMicAudioAnalyser().then(() => {
+    if (callState.active) startVoiceVisualizerLoop();
+  });
+  startVoiceVisualizerLoop();
+  startListeningCycle();
+}
+
+function stopVoiceCall(keepStatus = false) {
+  callState.active = false;
+  clearCallTimers();
+  stopRecognitionSafe();
+  stopSpeechSafe();
+  stopMicAudioAnalyser();
+  if ($("callStartBtn")) $("callStartBtn").style.display = "inline-flex";
+  if ($("callEndBtn")) $("callEndBtn").style.display = "none";
+  setCallPhase("IDLE", keepStatus && $("callStatus") ? $("callStatus").textContent : "Tap Start Call to speak");
+}
+
+function startChatDictation() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert("Voice dictation is supported in Chrome or Edge."); return; }
+  const btn = $("chatMicBtn");
+  const rec = new SR();
+  let sent = false;
+  rec.lang = callState.lang;
+  rec.continuous = false;
+  rec.interimResults = false;
+  btn.classList.add("listening");
+  rec.onresult = (ev) => {
+    if (sent) return;
+    const res = ev.results[ev.results.length - 1];
+    if (!res || !res.isFinal) return;
+    sent = true;
+    const txt = res[0].transcript.trim();
+    if (txt) { $("chatInput").value = ""; queryCopilot(txt, false); }
+  };
+  rec.onerror = () => btn.classList.remove("listening");
+  rec.onend = () => btn.classList.remove("listening");
+  try { rec.start(); } catch (_) { btn.classList.remove("listening"); }
+}
+
+/* ==================== EVENT WIRING ==================== */
+function bindEvents() {
+  // Custom profile photo upload
+  $("avatarUploadBtn").addEventListener("click", () => $("avatarFileInput").click());
+  $("avatarFileInput").addEventListener("change", (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      try { localStorage.setItem(STORAGE_AVATAR, dataUrl); } catch (_) {}
+      renderAvatar(dataUrl);
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Navigation
+  document.querySelectorAll(".nav-btn, .m-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  // Unlock audio on first user tap so mobile sirens play immediately
+  document.addEventListener("pointerdown", unlockAudio, { once: true });
+
+  // Discreet Laptop -> Phone Instant Test Alert button
+  if ($("quickTestMobileAlertBtn")) {
+    $("quickTestMobileAlertBtn").addEventListener("click", sendRemotePhoneTestAlert);
+  }
+
+  // Mobile one-tap PWA install banner
+  if ($("bannerInstallBtn")) $("bannerInstallBtn").addEventListener("click", installPwaApp);
+  if ($("dismissInstallBannerBtn")) {
+    $("dismissInstallBannerBtn").addEventListener("click", () => {
+      if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.remove("show");
+    });
+  }
+
+  // Phone App & Strong Alerts modal
+  $("phoneLinkBtn").addEventListener("click", openPhoneModal);
+  $("closePhoneModalBtn").addEventListener("click", closePhoneModal);
+  $("phoneLinkModal").addEventListener("click", (e) => { if (e.target === $("phoneLinkModal")) closePhoneModal(); });
+  $("copyPhoneUrlBtn").addEventListener("click", copyPhoneUrl);
+  $("installPwaBtn").addEventListener("click", installPwaApp);
+  $("enableNotifBtn").addEventListener("click", requestPhoneNotificationPermission);
+  if ($("testNativePushBtn")) {
+    $("testNativePushBtn").addEventListener("click", testNativeWebPush);
+  }
+  if ("Notification" in window && Notification.permission === "granted") {
+    setTimeout(() => subscribeNativeWebPush(false), 1800);
+  }
+  $("testPhoneAlertBtn").addEventListener("click", () => {
+    unlockAudio();
+    triggerStrongPhoneAlert(true);
+  });
+  $("saveNtfyBtn").addEventListener("click", saveNtfyTopic);
+  $("testNtfyBtn").addEventListener("click", testNtfyTopic);
+
+  // Emergency full-screen overlay buttons
+  $("emergVentBtn").addEventListener("click", () => {
+    sendCommand("WINDOW:OPEN");
+    sendCommand("FAN:ON");
+    hideEmergencyOverlay(15000);
+  });
+  $("emergMuteBtn").addEventListener("click", () => {
+    sendCommand("BUZZER:MUTE");
+    hideEmergencyOverlay(30000);
+  });
+  $("emergDismissBtn").addEventListener("click", () => {
+    apiFetch("/api/alerts/ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    hideEmergencyOverlay(25000);
+  });
+
+  // Top-left brand logo opens full AI Chat (showing shared voice + text conversation history)
+  if ($("brandChatBtn")) $("brandChatBtn").addEventListener("click", () => { if (callState.pillOpen) closeVoicePill(); openAiWindow("chat"); });
+  if ($("mobileBrandChatBtn")) $("mobileBrandChatBtn").addEventListener("click", () => { if (callState.pillOpen) closeVoicePill(); openAiWindow("chat"); });
+  // Bottom-right floating animated orb opens the top-center Voice Command Pill
+  if ($("floatingAiBtn")) $("floatingAiBtn").addEventListener("click", () => toggleVoicePill());
+  if ($("voicePillCloseBtn")) $("voicePillCloseBtn").addEventListener("click", () => closeVoicePill());
+  if ($("voicePillText")) $("voicePillText").addEventListener("click", () => { closeVoicePill(); openAiWindow("chat"); });
+  if ($("voicePillOrb")) $("voicePillOrb").addEventListener("click", () => {
+    if (callState.phase === "SPEAKING") interruptAiAndListen();
+    else if (!callState.active) startVoiceCall();
+    else { stopRecognitionSafe(); startListeningCycle(); }
+  });
+  if ($("sidebarAuditBtn")) $("sidebarAuditBtn").addEventListener("click", () => openAiWindow("chat"));
+  if ($("aiStatusBtn")) $("aiStatusBtn").addEventListener("click", () => openAiWindow("chat"));
+  if ($("topbarSettingsJumpBtn")) $("topbarSettingsJumpBtn").addEventListener("click", () => switchView("view-ble"));
+  if ($("bleAutoReconnectBtn")) {
+    const renderAutoReconn = () => {
+      const on = localStorage.getItem("homesaver_ble_auto") !== "0";
+      if ($("bleAutoReconnectText")) $("bleAutoReconnectText").textContent = `Auto-Reconnect: ${on ? "ON" : "OFF"}`;
+      if ($("bleAutoReconnectDot")) $("bleAutoReconnectDot").className = on ? "dot online" : "dot";
+    };
+    renderAutoReconn();
+    $("bleAutoReconnectBtn").addEventListener("click", () => {
+      const next = localStorage.getItem("homesaver_ble_auto") === "0" ? "1" : "0";
+      localStorage.setItem("homesaver_ble_auto", next);
+      renderAutoReconn();
+    });
+  }
+  if ($("wxCitySelect")) {
+    const savedCity = localStorage.getItem("homesaver_wx_city");
+    if (savedCity) $("wxCitySelect").value = savedCity;
+    $("wxCitySelect").addEventListener("change", () => {
+      localStorage.setItem("homesaver_wx_city", $("wxCitySelect").value);
+      fetchLiveWeather(true);
+    });
+  }
+  $("closeAiWindowBtn").addEventListener("click", closeAiWindow);
+  $("aiWindowModal").addEventListener("click", (e) => { if (e.target === $("aiWindowModal")) closeAiWindow(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (callState.pillOpen) closeVoicePill();
+      if ($("aiWindowModal").classList.contains("open")) closeAiWindow();
+      if ($("phoneLinkModal").classList.contains("open")) closePhoneModal();
+    }
+  });
+  $("openReportsQuickBtn").addEventListener("click", () => switchView("view-logs"));
+
+  // Connection buttons
+  if ($("bleConnectBtn")) $("bleConnectBtn").addEventListener("click", toggleBluetooth);
+  if ($("hubBleBtn")) $("hubBleBtn").addEventListener("click", toggleBluetooth);
+  if ($("usbConnectBtn")) $("usbConnectBtn").addEventListener("click", toggleUsbSerial);
+  if ($("hubUsbBtn")) $("hubUsbBtn").addEventListener("click", toggleUsbSerial);
+  if ($("hubSmartConnectBtn")) {
+    $("hubSmartConnectBtn").addEventListener("click", runSmartConnect);
+  }
+  if ($("espFirmwareInstallBtn")) {
+    $("espFirmwareInstallBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/serial/pause", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ seconds: 120 }),
+        });
+      } catch (_) {}
+      if (state.usbConnected) {
+        await disconnectUsbSerial(true);
+      }
+      setSmartStatus("Flashing...", "USB port released automatically (browser + server bridge paused 120s) for ESP32 Firmware Installer.");
+    }, true);
+  }
+  if (navigator.serial && typeof navigator.serial.addEventListener === "function") {
+    navigator.serial.addEventListener("connect", async (ev) => {
+      if (state.usbConnected || state.bleConnected) return;
+      const port = ev.target;
+      if (!port) return;
+      setSmartStatus("Auto-Connecting", "ESP32 plugged in — reconnecting automatically...");
+      setTimeout(async () => {
+        if (state.usbConnected || state.bleConnected) return;
+        try { await openUsbPort(port); } catch (_) {}
+      }, 1500);
+    });
+  }
+
+  $("simToggleBtn").addEventListener("click", () => {
+    state.simEnabled = !state.simEnabled;
+    if (!state.simEnabled && !state.bleConnected && !state.usbConnected) {
+      resetToZero();
+      logEvent("SIM", "Demo Simulator OFF — readings reset to 0");
+    } else if (state.simEnabled) {
+      logEvent("SIM", "Demo Simulator ON");
+    }
+    updateUI();
+  });
+
+  // Hub Profile pills
+  document.querySelectorAll(".seg-group .profile-pill[data-profile]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.profile;
+      const p = PROFILES[key];
+      if (!p) return;
+      state.activeProfile = key;
+      document.querySelectorAll(".seg-group .profile-pill[data-profile]").forEach((b) => b.classList.toggle("active", b === btn));
+      sendCommand(`THRESH:${p.thresh}`);
+    });
+  });
+
+  // Mindnest bottom quick ESP32 command bar
+  $("quickCmdForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("quickCmdInput").value.trim();
+    if (!val) return;
+    $("quickCmdInput").value = "";
+    sendCommand(val);
+  });
+
+  // Bento card & hero stream interactions
+  if ($("heroFlowStream")) $("heroFlowStream").addEventListener("click", () => switchView("view-logs"));
+  if ($("cardGas")) $("cardGas").addEventListener("click", () => switchView("view-logs"));
+  $("cardRisk").addEventListener("click", () => {
+    openAiWindow("chat");
+    queryCopilot("Give me today's gas stats and chart.", false);
+  });
+  $("cardFan").addEventListener("click", () => {
+    const next = state.fanMode === "AUTO" ? "ON" : state.fanMode === "ON" ? "OFF" : "AUTO";
+    sendCommand(`FAN:${next}`);
+  });
+  $("cardWindow").addEventListener("click", () => {
+    const next = state.windowMode === "AUTO" ? "OPEN" : state.windowMode === "OPEN" ? "CLOSE" : "AUTO";
+    sendCommand(`WINDOW:${next}`);
+  });
+  if ($("cardWeather")) $("cardWeather").addEventListener("click", openWeatherModal);
+  if ($("heroWeatherStrip")) $("heroWeatherStrip").addEventListener("click", openWeatherModal);
+  if ($("closeWeatherModalBtn")) $("closeWeatherModalBtn").addEventListener("click", closeWeatherModal);
+  if ($("weatherModal")) {
+    $("weatherModal").addEventListener("click", (e) => {
+      if (e.target === $("weatherModal")) closeWeatherModal();
+    });
+  }
+  // Fresh Air Boost: 1-tap full room ventilation (Fan ON + Window OPEN) or back to AUTO
+  $("cardBuzzer").addEventListener("click", () => {
+    if (state.fanOn && state.windowOpen) {
+      sendCommand("FAN:AUTO");
+      sendCommand("WINDOW:AUTO");
+    } else {
+      sendCommand("FAN:ON");
+      sendCommand("WINDOW:OPEN");
+    }
+  });
+  // Guard Mode: 1-tap cycles Home (1500) -> Sleep (1100) -> Away (1250), or clears active Emergency
+  $("cardEmergency").addEventListener("click", () => {
+    if (state.liveDemoActive || state.emergency) {
+      triggerRealisticGasTest(false);
+      sendCommand("EMERGENCY:OFF");
+      return;
+    }
+    const nextThresh = state.thresh <= 1150 ? 1250 : state.thresh <= 1350 ? 1500 : 1100;
+    state.thresh = nextThresh;
+    if ($("threshSlider")) $("threshSlider").value = String(nextThresh);
+    if ($("sliderThreshLabel")) $("sliderThreshLabel").textContent = String(nextThresh);
+    sendCommand(`THRESH:${nextThresh}`);
+    sendCommand("FAN:AUTO");
+    sendCommand("WINDOW:AUTO");
+    updateUI();
+  });
+  if ($("cardClimate")) $("cardClimate").addEventListener("click", () => switchView("view-ble"));
+  if ($("cardLight")) $("cardLight").addEventListener("click", () => switchView("view-ble"));
+  if ($("wiringAlertFixBtn")) {
+    $("wiringAlertFixBtn").addEventListener("click", () => {
+      switchView("view-ble");
+      const card = $("hwDiagnosticsCard");
+      if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+
+  // Hub buttons & sliders
+  document.querySelectorAll("[data-cmd]").forEach((btn) => {
+    btn.addEventListener("click", () => sendCommand(btn.dataset.cmd));
+  });
+  $("threshSlider").addEventListener("input", (e) => { $("sliderThreshLabel").textContent = e.target.value; });
+  $("pushThreshBtn").addEventListener("click", () => sendCommand(`THRESH:${$("threshSlider").value}`));
+  $("simGasSlider").addEventListener("input", (e) => {
+    state.simTarget = Number(e.target.value);
+    if (!state.simEnabled && !state.bleConnected && !state.usbConnected && !state.remoteSynced) state.simEnabled = true;
+    $("simGasLabel").textContent = state.simTarget;
+    updateUI();
+  });
+  $("audioToggleBtn").addEventListener("click", () => {
+    state.webBeep = !state.webBeep;
+    $("audioToggleBtn").textContent = `Web Beep: ${state.webBeep ? "ON" : "OFF"}`;
+  });
+
+  // Compact AI Window controls & collapsible Chats drawer
+  if ($("toggleSessionsBtn")) {
+    $("toggleSessionsBtn").addEventListener("click", () => {
+      if ($("sessionDrawer")) $("sessionDrawer").classList.toggle("open");
+    });
+  }
+  if ($("closeSessionsBtn")) {
+    $("closeSessionsBtn").addEventListener("click", () => {
+      if ($("sessionDrawer")) $("sessionDrawer").classList.remove("open");
+    });
+  }
+  document.querySelectorAll(".ai-chip[data-prompt]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const p = chip.dataset.prompt;
+      if (p) queryCopilot(p, false);
+    });
+  });
+  $("newSessionBtn").addEventListener("click", () => createNewSession(true, false));
+  $("toggleCallModeBtn").addEventListener("click", () => setAiWindowMode(state.aiMode === "chat" ? "call" : "chat"));
+  $("chatForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("chatInput").value.trim();
+    if (!val) return;
+    $("chatInput").value = "";
+    queryCopilot(val, false);
+  });
+  $("chatMicBtn").addEventListener("click", startChatDictation);
+
+  // Voice Call controls
+  $("callStartBtn").addEventListener("click", startVoiceCall);
+  $("callEndBtn").addEventListener("click", () => stopVoiceCall(false));
+  $("callOrb").addEventListener("click", () => {
+    stopSpeechSafe();
+    clearCallTimers();
+    if (!callState.active) startVoiceCall();
+    else { setCallPhase("LISTENING", "Listening..."); startListeningCycle(); }
+  });
+  callState.lang = "en-US";
+
+  // Daily / Weekly / Monthly period switcher
+  [
+    ["periodDayBtn", "day"],
+    ["periodWeekBtn", "week"],
+    ["periodMonthBtn", "month"],
+  ].forEach(([id, period]) => {
+    if ($(id)) {
+      $(id).addEventListener("click", () => {
+        state.historyPeriod = period;
+        renderHistoryView();
+      });
+    }
+  });
+
+  // History filter & report buttons
+  if ($("filterAlertsBtn")) {
+    $("filterAlertsBtn").addEventListener("click", () => {
+      state.historyFilter = "alerts";
+      renderHistoryView();
+    });
+  }
+  if ($("filterAllBtn")) {
+    $("filterAllBtn").addEventListener("click", () => {
+      state.historyFilter = "all";
+      renderHistoryView();
+    });
+  }
+  $("exportCsvBtn").addEventListener("click", exportHistoryCsv);
+  $("printReportBtn").addEventListener("click", openPrintableSafetyReport);
+  $("clearHistoryBtn").addEventListener("click", () => {
+    state.history = [];
+    saveHistory();
+    renderHistoryView();
+  });
+
+  // Hardware Guide bilingual toggle (English / Arabic inside Guide page only)
+  if ($("guideEnBtn") && $("guideArBtn")) {
+    $("guideEnBtn").addEventListener("click", () => {
+      $("guideEnBtn").classList.add("active");
+      $("guideArBtn").classList.remove("active");
+      if ($("guideContentEn")) $("guideContentEn").style.display = "block";
+      if ($("guideContentAr")) $("guideContentAr").style.display = "none";
+    });
+    $("guideArBtn").addEventListener("click", () => {
+      $("guideArBtn").classList.add("active");
+      $("guideEnBtn").classList.remove("active");
+      if ($("guideContentEn")) $("guideContentEn").style.display = "none";
+      if ($("guideContentAr")) $("guideContentAr").style.display = "block";
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    drawHeroWave();
+    drawStreamChart("gasChart", state.streamPoints);
+    if ($("view-logs").classList.contains("active")) renderHistoryView();
+  });
+}
+
+/* ==================== PHONE LINK, PWA & PC-TO-PHONE SYNC ==================== */
+function openPhoneModal() {
+  const modal = $("phoneLinkModal");
+  if (modal) modal.classList.add("open");
+  fetchNetworkLink();
+  updateNotifButtonState();
+  const inp = $("ntfyTopicInput");
+  if (inp) inp.value = state.ntfyTopic;
+}
+
+function closePhoneModal() {
+  const modal = $("phoneLinkModal");
+  if (modal) modal.classList.remove("open");
+}
+
+async function fetchNetworkLink() {
+  const el = $("phoneLanUrl");
+  if (!el) return;
+  try {
+    const res = await apiFetch("/api/network");
+    const data = await res.json();
+    state.lanUrl = data.url || window.location.origin;
+    el.textContent = state.lanUrl;
+  } catch (_) {
+    state.lanUrl = window.location.origin;
+    el.textContent = state.lanUrl;
+  }
+}
+
+async function copyPhoneUrl() {
+  const txt = state.lanUrl || ($("phoneLanUrl") ? $("phoneLanUrl").textContent : "");
+  if (!txt) return;
+  try {
+    await navigator.clipboard.writeText(txt);
+    $("copyPhoneUrlBtn").textContent = "Copied";
+    setTimeout(() => { $("copyPhoneUrlBtn").textContent = "Copy"; }, 1800);
+  } catch (_) {
+    prompt("Copy this Wi-Fi link on your phone:", txt);
+  }
+}
+
+async function installPwaApp() {
+  if (state.deferredInstallPrompt) {
+    state.deferredInstallPrompt.prompt();
+    try { await state.deferredInstallPrompt.userChoice; } catch (_) {}
+    state.deferredInstallPrompt = null;
+    $("installPwaBtn").textContent = "Installed";
+  } else {
+    alert("On Android Chrome: tap Menu (3 dots) -> Add to Home Screen.\nOn iPhone Safari: tap Share -> Add to Home Screen.");
+  }
+}
+
+function updateNotifButtonState() {
+  const btn = $("enableNotifBtn");
+  if (!btn) return;
+  if (!("Notification" in window)) { btn.textContent = "Alerts Ready"; return; }
+  if (Notification.permission === "granted") btn.textContent = "Alerts: ON";
+  else if (Notification.permission === "denied") btn.textContent = "Blocked in Browser";
+  else btn.textContent = "Enable Alerts";
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}
+
+async function subscribeNativeWebPush(verbose = true) {
+  const statusEl = $("nativePushStatus");
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    if (statusEl && verbose) statusEl.textContent = "Background push requires HTTPS + Chrome/Safari PWA (Add to Home Screen on iOS).";
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const keyRes = await apiFetch("/api/push/vapid-key");
+    const keyData = await keyRes.json();
+    if (!keyData || !keyData.publicKey) {
+      if (statusEl && verbose) statusEl.textContent = "Server push key unavailable.";
+      return false;
+    }
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+      });
+    }
+    const subRes = await apiFetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sub.toJSON()),
+    });
+    const subData = await subRes.json();
+    if (subRes.ok && subData.ok) {
+      if (statusEl) statusEl.textContent = `Native phone push active (${subData.subscribers || 1} device(s) linked, zero apps needed).`;
+      return true;
+    }
+  } catch (e) {
+    if (statusEl && verbose) statusEl.textContent = `Push registration note: ${e.message || "Open via HTTPS link to enable background push."}`;
+  }
+  return false;
+}
+
+async function testNativeWebPush() {
+  const statusEl = $("nativePushStatus");
+  if (statusEl) statusEl.textContent = "Sending lock-screen test push (Web Push + ntfy)...";
+  await subscribeNativeWebPush(false);
+  try {
+    const res = await apiFetch("/api/push/test", { method: "POST" });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      const parts = [];
+      if (data.sent > 0) parts.push(`Web Push ${data.sent}/${data.total || data.sent}`);
+      if (data.ntfyOk) parts.push(`ntfy (${data.ntfyTopic})`);
+      if (statusEl) statusEl.textContent = `Lock-screen alert delivered via ${parts.join(" + ")}.`;
+    } else {
+      if (statusEl) statusEl.textContent = data.error || "No devices subscribed yet. Open the Cloudflare HTTPS link on your phone and tap Enable Alerts.";
+    }
+  } catch (_) {
+    if (statusEl) statusEl.textContent = "Could not reach server to send test push.";
+  }
+}
+
+async function requestPhoneNotificationPermission() {
+  unlockAudio();
+  if (!("Notification" in window)) {
+    alert("In-app loud siren and vibration are ready!");
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    updateNotifButtonState();
+    if (perm === "granted") {
+      await subscribeNativeWebPush(true);
+      sendNativePhoneNotification("HomeSaver AI Alerts Enabled", "You will receive instant gas leak alerts on this device even when the browser is closed.");
+    }
+  } catch (_) {}
+}
+
+async function loadNtfyTopic() {
+  try {
+    state.ntfyTopic = localStorage.getItem(STORAGE_NTFY) || "";
+  } catch (_) {}
+  try {
+    const res = await apiFetch("/api/notify/config");
+    const data = await res.json();
+    if (data && typeof data.topic === "string" && data.topic) {
+      state.ntfyTopic = data.topic;
+      try { localStorage.setItem(STORAGE_NTFY, data.topic); } catch (_) {}
+    }
+  } catch (_) {}
+  if ($("ntfyTopicInput")) $("ntfyTopicInput").value = state.ntfyTopic;
+  if (state.ntfyTopic && $("ntfyStatusMsg")) {
+    $("ntfyStatusMsg").textContent = `Synced topic: ${state.ntfyTopic}`;
+  }
+}
+
+async function saveNtfyTopic() {
+  const val = ($("ntfyTopicInput") ? $("ntfyTopicInput").value : "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  state.ntfyTopic = val;
+  try { localStorage.setItem(STORAGE_NTFY, val); } catch (_) {}
+  try {
+    await apiFetch("/api/notify/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic: val }),
+    });
+  } catch (_) {}
+  if ($("ntfyStatusMsg")) {
+    $("ntfyStatusMsg").textContent = val
+      ? `Saved & synced! Subscribe to "${val}" in the ntfy phone app.`
+      : "Cleared background push topic.";
+  }
+}
+
+async function testNtfyTopic() {
+  await saveNtfyTopic();
+  if (!state.ntfyTopic) {
+    if ($("ntfyStatusMsg")) $("ntfyStatusMsg").textContent = "Enter a private random topic name first (e.g. hs-a9f4c2...).";
+    return;
+  }
+  if ($("ntfyStatusMsg")) $("ntfyStatusMsg").textContent = "Sending urgent test push...";
+  const ok = await sendNtfyBackgroundAlert("HomeSaver AI Test", "Urgent gas leak push notification test succeeded!", true);
+  if ($("ntfyStatusMsg")) {
+    $("ntfyStatusMsg").textContent = ok
+      ? "Test push sent! Check your phone notification."
+      : "Could not reach push server (check PC internet connection).";
+  }
+}
+
+function applyRemoteTelemetry(data) {
+  if (!data || !data.connected) return;
+  state.simEnabled = false;
+  state.remoteSynced = true;
+  state.remoteSource = data.source || "PC";
+  state.base = Number(data.base ?? data.baseline ?? 0);
+  state.thresh = Number(data.thresh || state.thresh);
+  if (data.thOff !== undefined) state.thOff = Number(data.thOff);
+  if (data.seq !== undefined) state.seq = Number(data.seq);
+  state.tempC = Number(data.tempC ?? 0);
+  state.humidity = Number(data.humidity ?? 0);
+  state.dhtOk = Boolean(data.dhtOk ?? false);
+  state.lightPct = Number(data.lightPct ?? 0);
+  state.lightState = String(data.lightState || "Dark");
+  state.lightRaw = Number(data.lightRaw ?? 0);
+  state.heatAlert = Boolean(data.heatAlert ?? false);
+  state.warmingUp = Boolean(data.warmingUp ?? false);
+  state.preAlarm = Boolean(data.preAlarm ?? data.pa ?? false);
+  state.fault = Boolean(data.fault ?? data.fl ?? false);
+  if (data.alertState && typeof data.alertState.acked === "boolean") {
+    state.alertAcked = data.alertState.acked;
+  }
+  if (!state.liveDemoActive) {
+    state.gas = Number(data.gas ?? data.adc ?? 0);
+    state.ppm = Number(data.ppm || 0);
+    state.lel = Number(data.lel || 0);
+    state.slope = Number(data.slope || 0);
+    state.safetyScore = Number(data.safetyScore || 0);
+    state.alarm = Boolean(data.alarm ?? false);
+  }
+  state.peak = Math.max(state.peak, Number(data.peak || 0));
+  state.fanMode = data.fanMode || state.fanMode;
+  state.fanOn = Boolean(data.fanOn);
+  if (data.relayLow !== undefined) state.relayLow = Boolean(data.relayLow);
+  state.windowMode = data.windowMode || state.windowMode;
+  state.windowOpen = Boolean(data.windowOpen);
+  state.buzzerOn = Boolean(data.buzzerOn);
+  state.emergency = Boolean(data.emergency || state.liveDemoActive);
+  state.gasHealth = String(data.gasHealth || (state.gas >= 4090 ? "GND_OPEN" : state.gas <= 5 ? "DISCONNECTED" : "OK"));
+  state.dhtHealth = String(data.dhtHealth || (state.dhtOk ? "OK" : "DISCONNECTED"));
+  state.ldrHealth = String(data.ldrHealth || "OK");
+
+  updateSyncBadges();
+  pushStreamSample();
+  if ((state.alarm || state.emergency || state.heatAlert) && !state.buzzerMuted) {
+    triggerStrongPhoneAlert(false);
+  } else if (!state.alarm && !state.emergency && !state.heatAlert) {
+    const ov = $("emergencyAlertOverlay");
+    if (ov && ov.classList.contains("open")) ov.classList.remove("open");
+  }
+  updateUI();
+}
+
+function updateSyncBadges() {
+  if ($("phoneSyncDot")) {
+    $("phoneSyncDot").className = "dot " + (state.wsConnected || state.remoteSynced ? "online" : "");
+  }
+  if ($("phoneSyncBadge")) {
+    $("phoneSyncBadge").textContent = state.wsConnected
+      ? `WebSocket Live • ${state.wsPeers} device${state.wsPeers > 1 ? "s" : ""}`
+      : "HTTP Sync Fallback";
+  }
+  if ($("phoneSyncMeta")) {
+    if (state.remoteSynced) $("phoneSyncMeta").textContent = `Real-Time WebSocket Mirror (${state.remoteSource})`;
+    else if (state.wsConnected) $("phoneSyncMeta").textContent = `WebSocket Active • ${state.wsPeers} connected`;
+    else $("phoneSyncMeta").textContent = "Reconnecting WebSocket...";
+  }
+}
+
+async function connectWebSocket() {
+  if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
+  const proto = window.location.protocol === "https:" ? "wss" : "ws";
+  let ticket = "";
+  try {
+    if (window.HomeSaverAuth) ticket = await window.HomeSaverAuth.getWsTicket();
+  } catch (_) {}
+  const wsUrl = proto + "://" + window.location.host + "/ws" + (ticket ? `?ticket=${encodeURIComponent(ticket)}` : "");
+  try {
+    const ws = new WebSocket(wsUrl);
+    state.ws = ws;
+    ws.onopen = () => {
+      state.wsConnected = true;
+      updateSyncBadges();
+      if (isLocalLiveSource()) {
+        try { ws.send(JSON.stringify({ type: "telemetry", data: buildTelemetryPayload() })); } catch (_) {}
+      }
+    };
+    ws.onmessage = async (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "peers") {
+          state.wsPeers = Number(msg.count || 1);
+          updateSyncBadges();
+        } else if (msg.type === "telemetry" && !isLocalLiveSource()) {
+          if (msg.data && msg.data.connected) applyRemoteTelemetry(msg.data);
+          else if (state.remoteSynced) {
+            state.remoteSynced = false;
+            resetToZero();
+            updateUI();
+          }
+        } else if (msg.type === "command" && isLocalLiveSource() && msg.cmd) {
+          await sendCommand(msg.cmd);
+        } else if (msg.type === "command_rejected") {
+          logEvent("SAFETY", `Blocked ${msg.cmd}: ${msg.reason || "Interlock active"}`);
+        } else if (msg.type === "alert_acked") {
+          state.alertAcked = true;
+          hideEmergencyOverlay(30000);
+          logEvent("SAFETY", "Active alert acknowledged across connected devices");
+          fetchSystemDiagnostics();
+        } else if (msg.type === "device_offline") {
+          logEvent("ALERT", "ESP32 heartbeat timeout (>30s) — monitoring interrupted!");
+          fetchSystemDiagnostics();
+        } else if (msg.type === "test_alert") {
+          triggerStrongPhoneAlert(true);
+        } else if (msg.type === "ntfy_config" && typeof msg.topic === "string") {
+          state.ntfyTopic = msg.topic;
+          try { localStorage.setItem(STORAGE_NTFY, msg.topic); } catch (_) {}
+          if ($("ntfyTopicInput")) $("ntfyTopicInput").value = msg.topic;
+          if ($("ntfyStatusMsg")) $("ntfyStatusMsg").textContent = msg.topic ? `Synced topic: ${msg.topic}` : "Not configured yet.";
+        }
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      state.wsConnected = false;
+      updateSyncBadges();
+      clearTimeout(state.wsReconnectTimer);
+      state.wsReconnectTimer = setTimeout(connectWebSocket, 2200);
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch (_) {}
+    };
+  } catch (_) {}
+}
+
+async function syncLoopTick() {
+  if (isLocalLiveSource()) {
+    state.remoteSynced = false;
+    const payload = buildTelemetryPayload();
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      try {
+        state.ws.send(JSON.stringify({ type: "telemetry", data: payload }));
+        updateSyncBadges();
+        return;
+      } catch (_) {}
+    }
+    try {
+      const res = await apiFetch("/api/sync/push", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (Array.isArray(data.commands) && data.commands.length) {
+        for (const c of data.commands) await sendCommand(c);
+      }
+    } catch (_) {}
+    return;
+  }
+
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    try { state.ws.send(JSON.stringify({ type: "ping" })); } catch (_) {}
+    return;
+  }
+
+  try {
+    const res = await apiFetch("/api/sync/state");
+    const data = await res.json();
+    if (data && data.connected && data.fresh) {
+      applyRemoteTelemetry(data);
+    } else if (state.remoteSynced) {
+      state.remoteSynced = false;
+      updateSyncBadges();
+      resetToZero();
+      updateUI();
+    }
+  } catch (_) {}
+}
+
+async function requestWakeLock() {
+  if (!("wakeLock" in navigator)) return;
+  try { state.wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+}
+
+async function sendRemotePhoneTestAlert() {
+  const btn = $("quickTestMobileAlertBtn");
+  if (btn) btn.style.opacity = "1";
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    try { state.ws.send(JSON.stringify({ type: "test_alert" })); } catch (_) {}
+  } else {
+    try { await apiFetch("/api/sync/test-alert", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (_) {}
+  }
+  if (state.ntfyTopic) {
+    sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered from Laptop!", true);
+  }
+  logEvent("ALERT", "Sent instant test alert to connected phone");
+  setTimeout(() => { if (btn) btn.style.opacity = ""; }, 900);
+}
+
+function maybeShowMobileInstallBanner() {
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const banner = $("pwaInstallBanner");
+  if (!banner) return;
+  if (!isStandalone && window.innerWidth <= 960) {
+    banner.classList.add("show");
+  } else {
+    banner.classList.remove("show");
+  }
+}
+
+function registerPwa() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").then(() => {
+      // Auto-renew lock-screen Web Push subscription on every visit when already granted
+      if ("Notification" in window && Notification.permission === "granted") {
+        subscribeNativeWebPush(false);
+      }
+    }).catch(() => {});
+  }
+  if ($("fusionActionBtn")) {
+    $("fusionActionBtn").addEventListener("click", () => {
+      const cmd = $("fusionActionBtn").dataset.fusionCmd || "CALIBRATE";
+      if (cmd === "OPEN_HUB") { switchView("view-ble"); return; }
+      if (cmd === "VENTILATE") {
+        sendCommand("FAN:ON");
+        sendCommand("WINDOW:OPEN");
+        return;
+      }
+      sendCommand(cmd);
+    });
+  }
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    if ($("installPwaBtn")) $("installPwaBtn").textContent = "Install App Now";
+    if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.add("show");
+  });
+  window.addEventListener("appinstalled", () => {
+    if ($("pwaInstallBanner")) $("pwaInstallBanner").classList.remove("show");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (!state.wsConnected) connectWebSocket();
+      if ("Notification" in window && Notification.permission === "granted") subscribeNativeWebPush(false);
+      requestWakeLock();
+    }
+  });
+}
+
+async function syncHistoryFromServer() {
+  try {
+    const res = await apiFetch("/api/history?period=day&limit=300");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && Array.isArray(data.items) && data.items.length) {
+      state.history = data.items;
+      renderHistoryView();
+    }
+  } catch (_) {}
+}
+
+/* ==================== LIVE SECURITY & SERVER DIAGNOSTICS ==================== */
+async function fetchSystemDiagnostics() {
+  if (!$("secDiagCard")) return;
+  try {
+    const res = await apiFetch("/api/system/diagnostics");
+    if (!res.ok) return;
+    const d = await res.json();
+    if (!d || !d.ok) return;
+
+    const sec = d.security || {};
+    const saf = d.safety || {};
+    const alert = saf.alert || {};
+    const hist = d.historyToday || {};
+
+    const secOk = Boolean(sec.staticAllowlist && sec.authEnabled && sec.wsMaskingEnforced && sec.commandInterlocks);
+    setDiagBadge("secDiagBadge", secOk ? "Hardened" : "Degraded", secOk ? "ok" : "warn");
+    if ($("secDiagAuthVal")) $("secDiagAuthVal").textContent = secOk ? "Token + WS Mask + Interlocks" : "Check config";
+    setDiagBadge("secDiagAuthBadge", secOk ? "Active" : "Warn", secOk ? "ok" : "warn");
+
+    const ageTxt = saf.lastTelemetryAgeSec !== null && saf.lastTelemetryAgeSec !== undefined ? `${saf.lastTelemetryAgeSec}s ago` : "No packets";
+    const alertTxt = alert.active ? (alert.acked ? `ACK (${alert.cause})` : `ACTIVE (${alert.cause})`) : (saf.preAlarm ? "PRE-ALARM" : "Standby");
+    if ($("secDiagHeartbeatVal")) $("secDiagHeartbeatVal").textContent = `${ageTxt} · ${alertTxt}`;
+    setDiagBadge("secDiagHeartbeatBadge", saf.espConnected ? "Live" : "Offline", saf.espConnected ? (alert.active ? "fault" : "ok") : "offline");
+
+    const peers = Number(d.wsPeers || 0);
+    const subs = Number(sec.pushSubscribers || 0);
+    if ($("secDiagPushVal")) $("secDiagPushVal").textContent = `${peers} WS peer${peers === 1 ? "" : "s"} · ${subs} Push sub${subs === 1 ? "" : "s"}`;
+    setDiagBadge("secDiagPushBadge", subs > 0 ? "Ready" : "No Subs", subs > 0 ? "ok" : "warn");
+
+    if ($("secDiagDbVal")) $("secDiagDbVal").textContent = `${hist.count || 0} samples · Peak ${hist.peak || 0} ADC · ${hist.alarms || 0} alarms`;
+  } catch (_) {
+    setDiagBadge("secDiagBadge", "Offline", "offline");
+  }
+}
+
+/* ==================== LIVE ATMOSPHERIC WEATHER & DAILY/WEEKLY FORECAST ==================== */
+function getTimeAwareGreeting() {
+  const h = new Date().getHours();
+  if (h >= 5 && h < 12) return "Good morning, how are you?";
+  if (h >= 12 && h < 17) return "Good afternoon, how's your day?";
+  if (h >= 17 && h < 22) return "Good evening, how are you?";
+  return "Good night, all quiet.";
+}
+
+function renderWeatherModal(wx) {
+  if (!wx || !wx.available) return;
+  if ($("wxModalCity")) $("wxModalCity").textContent = `${wx.city} — Live & 7-Day Forecast`;
+  if ($("wxModalSub")) $("wxModalSub").textContent = `${wx.conditionEn} · High ${Math.round(wx.tempMaxC)}° / Low ${Math.round(wx.tempMinC)}° · ${wx.source}`;
+  if ($("wxModalToday")) {
+    $("wxModalToday").innerHTML = `
+      <div class="wx-stat-tile"><div class="wx-stat-lbl">Temperature</div><div class="wx-stat-val">${wx.tempC}°C</div></div>
+      <div class="wx-stat-tile"><div class="wx-stat-lbl">Wind</div><div class="wx-stat-val">${wx.windKmh} km/h</div></div>
+      <div class="wx-stat-tile"><div class="wx-stat-lbl">Pressure</div><div class="wx-stat-val">${Math.round(wx.pressureHpa)} hPa</div></div>
+      <div class="wx-stat-tile"><div class="wx-stat-lbl">Air Quality</div><div class="wx-stat-val">${wx.aqi !== null && wx.aqi !== undefined ? `AQI ${wx.aqi}` : `${wx.humidity}% RH`}</div></div>
+    `;
+  }
+  const weekEl = $("wxModalWeek");
+  if (weekEl) {
+    const days = Array.isArray(wx.weekly) ? wx.weekly : [];
+    weekEl.innerHTML = days.length
+      ? days.map((d) => `
+          <div class="wx-day-row">
+            <div class="wx-day-name">${escapeHtml(d.dayEn || d.date)}</div>
+            <div class="wx-day-cond">${escapeHtml(d.conditionEn || "")}</div>
+            <div class="wx-day-wind">${Math.round(d.windMaxKmh || 0)} km/h</div>
+            <div class="wx-day-temps">${Math.round(d.tempMaxC)}° <span>/ ${Math.round(d.tempMinC)}°</span></div>
+          </div>
+        `).join("")
+      : `<div class="wx-day-row"><div class="wx-day-cond">Loading 7-day forecast...</div></div>`;
+  }
+}
+
+function openWeatherModal() {
+  const m = $("weatherModal");
+  if (!m) return;
+  if (state.weather && state.weather.available) {
+    renderWeatherModal(state.weather);
+  } else {
+    fetchLiveWeather(true);
+  }
+  m.classList.add("open");
+}
+
+function closeWeatherModal() {
+  const m = $("weatherModal");
+  if (m) m.classList.remove("open");
+}
+
+function updateSolarArcPosition() {
+  const now = new Date();
+  const hr = now.getHours() + now.getMinutes() / 60;
+  const sunEl = $("wxSunWrap");
+  const moonEl = $("wxMoonEl");
+
+  // Daytime solar arc: 05:30 (left edge) -> 12:30 (top-center) -> 18:30 (right edge)
+  const dayProgress = Math.max(0, Math.min(1, (hr - 5.5) / 13.0));
+  const sunLeft = 10 + dayProgress * 78;
+  const sunTop = 26 - Math.sin(dayProgress * Math.PI) * 58;
+  if (sunEl) {
+    sunEl.style.setProperty("--sun-left", `${sunLeft.toFixed(1)}%`);
+    sunEl.style.setProperty("--sun-top", `${sunTop.toFixed(1)}px`);
+  }
+
+  // Nighttime lunar arc: 18:30 -> 05:30
+  const nightHr = hr >= 18.5 ? hr - 18.5 : hr + 5.5;
+  const nightProgress = Math.max(0, Math.min(1, nightHr / 11.0));
+  const moonLeft = 14 + nightProgress * 72;
+  const moonTop = 44 - Math.sin(nightProgress * Math.PI) * 34;
+  if (moonEl) {
+    moonEl.style.setProperty("--moon-left", `${moonLeft.toFixed(1)}%`);
+    moonEl.style.setProperty("--moon-top", `${moonTop.toFixed(1)}px`);
+  }
+}
+
+function applyHeroWeather(wx, greet) {
+  updateSolarArcPosition();
+  const banner = $("heroBanner");
+  const greetEl = $("heroGreeting");
+  const tempChip = $("wxTempChip");
+  const rainChip = $("wxRainChip");
+  const windChip = $("wxWindChip");
+  const card = $("cardWeather");
+  const cardTemp = $("cardWxTemp");
+  const cardSub = $("cardWxSub");
+  const cardWeek = $("cardWxWeekList");
+
+  const uname = getUserName();
+  const baseGreet = (greet && greet.titleEn) || getTimeAwareGreeting();
+  if (greetEl) {
+    greetEl.textContent = uname && uname !== "HomeSaver User" ? `${baseGreet.replace(/[?.!]+$/, "")}, ${uname}` : baseGreet;
+  }
+
+  if (!wx || !wx.available) return;
+  const theme = ["sunny", "cloudy", "rainy", "windy", "night"].includes(wx.theme) ? wx.theme : "sunny";
+  if (banner) {
+    banner.classList.remove("weather-sunny", "weather-cloudy", "weather-rainy", "weather-windy", "weather-night");
+    banner.classList.add(`weather-${theme}`);
+    banner.dataset.weatherTheme = theme;
+  }
+  if (card) {
+    card.classList.remove("wx-theme-sunny", "wx-theme-cloudy", "wx-theme-rainy", "wx-theme-windy", "wx-theme-night");
+    card.classList.add(`wx-theme-${theme}`);
+  }
+
+  const todayForecast = Array.isArray(wx.weekly) && wx.weekly[0] ? wx.weekly[0] : null;
+  const rainProb = todayForecast && todayForecast.precipProb !== undefined ? todayForecast.precipProb : 0;
+
+  if (tempChip) tempChip.textContent = `${Math.round(wx.tempC)}°C`;
+  if (rainChip) rainChip.textContent = `Rain ${rainProb}%`;
+  if (windChip) windChip.textContent = `${wx.windKmh} km/h`;
+
+  if (cardTemp) cardTemp.textContent = `${Math.round(wx.tempC)}°C`;
+  if (cardSub) cardSub.textContent = wx.conditionEn;
+  if (cardWeek && Array.isArray(wx.weekly) && wx.weekly.length) {
+    cardWeek.innerHTML = wx.weekly.slice(0, 7).map((d) => `
+      <div class="wx-week-mini-row">
+        <span class="wx-week-mini-day">${escapeHtml(d.dayEn || d.date)}</span>
+        <span class="wx-week-mini-temps">${Math.round(d.tempMaxC)}°<span class="wx-week-mini-lo">/ ${Math.round(d.tempMinC)}°</span></span>
+      </div>
+    `).join("");
+  }
+  renderWeatherModal(wx);
+}
+
+async function fetchLiveWeather(force = false) {
+  try {
+    const params = new URLSearchParams();
+    if (force) params.set("force", "1");
+    const savedCity = localStorage.getItem("homesaver_wx_city");
+    if (savedCity) {
+      const parts = savedCity.split(",");
+      if (parts.length >= 3) {
+        params.set("lat", parts[0]);
+        params.set("lon", parts[1]);
+        params.set("city", parts.slice(2).join(","));
+      }
+    }
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const res = await apiFetch(`/api/weather${qs}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.weather) {
+      state.weather = data.weather;
+      state.weatherGreeting = data.greeting || null;
+      applyHeroWeather(data.weather, data.greeting);
+      if (!state.alarm && !state.emergency && !state.liveDemoActive) {
+        const msgs = buildDailyHeroMessages();
+        if (msgs.length) typeHeroMessage(msgs[0], false, false);
+      }
+    }
+  } catch (_) {
+    // Keep existing UI gracefully when offline
+  }
+}
+
+/* ==================== INIT ==================== */
+async function init() {
+  registerPwa();
+  const uname = getUserName();
+  if ($("profileUserName")) $("profileUserName").textContent = uname;
+  applyHeroWeather(null, null);
+  loadAvatar();
+  loadVoices();
+  if ("speechSynthesis" in window) window.speechSynthesis.onvoiceschanged = loadVoices;
+
+  // Handle browser push subscription rotation from Service Worker (fixes H-02)
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", async (ev) => {
+      if (ev.data && ev.data.type === "PUSH_SUBSCRIPTION_ROTATED" && ev.data.subscription) {
+        try {
+          await apiFetch("/api/push/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(ev.data.subscription),
+          });
+        } catch (_) {}
+      }
+    });
+  }
+
+  loadHistory();
+  loadSessions();
+  bindEvents();
+  if ($("refreshSecDiagBtn")) $("refreshSecDiagBtn").addEventListener("click", fetchSystemDiagnostics);
+  resetToZero();
+  updateUI();
+  renderLogs();
+  updateNotifButtonState();
+  requestWakeLock();
+  maybeShowMobileInstallBanner();
+  initHeroAiTicker();
+  requestAnimationFrame(() => updateMobileDockIndicator("view-home"));
+  window.addEventListener("resize", () => {
+    const activeView = document.querySelector(".view.active");
+    updateMobileDockIndicator(activeView ? activeView.id : "view-home");
+    maybeShowMobileInstallBanner();
+  });
+
+  // Authenticate before calling protected APIs & WebSocket (fixes C-02)
+  if (window.HomeSaverAuth) {
+    await window.HomeSaverAuth.ensureAuth();
+  }
+  loadNtfyTopic();
+  checkAiStatus();
+  fetchNetworkLink();
+  fetchSystemDiagnostics();
+  fetchLiveWeather(false);
+  syncHistoryFromServer();
+  connectWebSocket();
+  if ("Notification" in window && Notification.permission === "granted") {
+    subscribeNativeWebPush(false);
+  }
+
+  setInterval(simTick, 900);
+  setInterval(syncLoopTick, 750);
+  setInterval(checkAiStatus, 15000);
+  setInterval(fetchSystemDiagnostics, 15000);
+  setInterval(() => fetchLiveWeather(false), 600000);
+  setInterval(updateSolarArcPosition, 300000);
+}
+
+/* ==================== LOCAL DEMO GAS LEAK SIMULATION (ISOLATED FROM REAL ALERTS — H-05) ==================== */
+function triggerRealisticGasTest(enable) {
+  if (enable) {
+    state.liveDemoActive = true;
+    state.simEnabled = true;
+    state.liveDemoLevel = Math.max(state.gas || 350, state.thresh - 180);
+    state.buzzerMuted = false;
+    unlockAudio();
+    playWebBeep(1200, 0.25);
+    logEvent("TEST", "[TEST MODE] Local gas leak simulation started (isolated from real hardware & push alerts)");
+    typeHeroMessage("[TEST MODE] Demo gas leak simulation active locally — no real alerts sent.", true, true);
+    simTick();
+  } else {
+    if (!state.liveDemoActive) return;
+    state.liveDemoActive = false;
+    state.liveDemoLevel = 0;
+    state.alarm = false;
+    state.emergency = false;
+    const ov = $("emergencyAlertOverlay");
+    if (ov) ov.classList.remove("open");
+    logEvent("TEST", "[TEST MODE] Demo gas leak simulation stopped");
+    typeHeroMessage("Demo simulation stopped — monitoring normal.", true, false);
+    updateUI();
+  }
+}
+
+/* ==================== INTERACTIVE ANIMATED AI HERO TICKER ==================== */
+const heroTicker = {
+  idx: 0,
+  typeTimer: null,
+  cycleTimer: null,
+  hovering: false,
+  currentTarget: "",
+};
+
+function buildDailyHeroMessages() {
+  const live = isLiveSource();
+  const st = computeTodayStats();
+  if (state.liveDemoActive || state.alarm || state.emergency) {
+    return [
+      `ALERT ACTIVE: Gas at ${Math.round(state.gas)} ADC (${state.ppm} ppm, ${state.lel.toFixed(1)}% LEL) — Fan ON, Window OPEN 90°, Buzzer sounding!`,
+      `Safety Score dropped to ${state.safetyScore}/100 — ventilating room automatically. Tap Emergency or say Reset to clear.`,
+    ];
+  }
+  const wx = state.weather;
+  if (wx && wx.available) {
+    const nextDay = Array.isArray(wx.weekly) && wx.weekly[1] ? wx.weekly[1] : null;
+    const msgs = [
+      `${wx.city} · ${wx.conditionEn}`,
+      `High ${Math.round(wx.tempMaxC)}° · Low ${Math.round(wx.tempMinC)}°`,
+    ];
+    if (nextDay) {
+      msgs.push(`Tomorrow · ${Math.round(nextDay.tempMaxC)}° ${nextDay.conditionEn}`);
+    }
+    return msgs;
+  }
+  return [
+    "Live forecast...",
+  ];
+}
+
+function typeHeroMessage(text, isInteractive = false, isAlert = false) {
+  const textEl = $("heroAiText");
+  const wrapEl = $("heroAiTicker");
+  if (!textEl || !wrapEl) return;
+  clearInterval(heroTicker.typeTimer);
+  heroTicker.currentTarget = String(text || "");
+  wrapEl.classList.toggle("interactive", Boolean(isInteractive));
+  wrapEl.classList.toggle("alert", Boolean(isAlert || state.alarm || state.emergency || state.liveDemoActive));
+  textEl.textContent = "";
+  let i = 0;
+  const speed = isInteractive ? 16 : 24;
+  heroTicker.typeTimer = setInterval(() => {
+    i += 1;
+    textEl.textContent = heroTicker.currentTarget.slice(0, i);
+    if (i >= heroTicker.currentTarget.length) {
+      clearInterval(heroTicker.typeTimer);
+    }
+  }, speed);
+}
+
+function announceHeroCommand(cmd) {
+  const map = {
+    "FAN:ON": "Command sent: Exhaust Fan turned ON — actively ventilating the room.",
+    "FAN:OFF": "Command sent: Exhaust Fan turned OFF.",
+    "FAN:AUTO": "Command sent: Exhaust Fan set to smart AUTO mode.",
+    "WINDOW:OPEN": "Command sent: Servo Window Shutter opening to 90°.",
+    "WINDOW:CLOSE": "Command sent: Servo Window Shutter closing to 0°.",
+    "WINDOW:AUTO": "Command sent: Window Shutter set to smart AUTO mode.",
+    "BUZZER:ON": "Command sent: Alarm Buzzer activated!",
+    "BUZZER:MUTE": "Command sent: Alarm Buzzer muted for 30 seconds.",
+    "TEST_BUZZER": "Testing Buzzer on GPIO 25 — triple beep triggered.",
+    "TEST_FAN": "Testing Exhaust Fan Relay on GPIO 26 for 2 seconds.",
+    "TEST_SERVO": "Testing Servo Window Shutter on GPIO 27 (90° open → 0° close).",
+    "HARDWARE_TEST": "Running full hardware check: Buzzer → Exhaust Fan → Servo Window.",
+    "RELAY:FLIP": "Flipping Relay polarity (Active-LOW ↔ Active-HIGH) and saving to ESP32 flash.",
+    "EMERGENCY:ON": "EMERGENCY PROTOCOL ACTIVE — Fan ON, Window OPEN 90°, Buzzer sounding!",
+    "EMERGENCY:OFF": "Emergency Protocol cleared — returning to safe AUTO monitoring.",
+    "CALIBRATE": "Calibrating MQ gas sensor clean-air baseline now.",
+    "RESET": "System reset complete — all sensors and actuators back to AUTO standby.",
+  };
+  const msg = map[cmd];
+  if (msg) {
+    typeHeroMessage(msg, true, cmd === "EMERGENCY:ON" || cmd === "BUZZER:ON");
+  }
+}
+
+function initHeroAiTicker() {
+  const runNext = () => {
+    if (heroTicker.hovering) return;
+    const list = buildDailyHeroMessages();
+    const msg = list[heroTicker.idx % list.length];
+    heroTicker.idx = (heroTicker.idx + 1) % list.length;
+    typeHeroMessage(msg, false, state.alarm || state.emergency || state.liveDemoActive);
+  };
+  runNext();
+  clearInterval(heroTicker.cycleTimer);
+  heroTicker.cycleTimer = setInterval(runNext, 6500);
+
+  const hoverBindings = [
+    ["heroFlowStream", () => {
+      const st = computeTodayStats();
+      return `Gas Sensor (MQ P34): ${Math.round(state.gas)} ADC (${state.ppm} ppm, ${state.lel.toFixed(1)}% LEL) • Peak today: ${st.peak || Math.round(state.peak)} ADC • Threshold: ${state.thresh} ADC.`;
+    }],
+    ["cardFan", () => `Exhaust Fan (GPIO 26): ${state.fanOn ? "RUNNING" : "OFF"} in ${state.fanMode} mode (${state.relayLow ? "Active-LOW" : "Active-HIGH"}) • Click to cycle.`],
+    ["cardWindow", () => `Servo Window (GPIO 27): ${state.windowOpen ? "OPEN at 90°" : "CLOSED at 0°"} in ${state.windowMode} mode • Click to cycle.`],
+    ["cardBuzzer", () => `Alarm Buzzer (GPIO 25): ${state.buzzerOn ? "ALARM SOUNDING" : state.buzzerMuted ? "MUTED" : "READY & Armed"} • Click to test or mute.`],
+    ["cardClimate", () => state.dhtOk
+      ? `Climate (DHT11 P14): ${Number(state.tempC).toFixed(1)}°C, ${Math.round(state.humidity)}% humidity • ${state.heatAlert ? "HIGH HEAT ALERT!" : "Safe indoor climate."}`
+      : "Climate (DHT11 P14): Sensor offline — check DATA & 3.3V wiring."],
+    ["cardLight", () => `Ambient Light (LDR P35): ${Math.round(state.lightPct)}% (${state.lightState}) • Night Guard adjusts sensitivity automatically in the dark.`],
+    ["cardRisk", () => `AI Safety Score: ${state.safetyScore}/100 combining Gas MQ + DHT11 Heat + LDR Night Guard • Click for today's AI chart.`],
+    ["cardWeather", () => state.weather && state.weather.available
+      ? `${state.weather.city}: ${state.weather.conditionEn}, ${state.weather.tempC}°C · Click for 7-day forecast.`
+      : "Click to view daily and 7-day outdoor weather forecast."],
+    ["cardEmergency", () => state.emergency
+      ? "Emergency Protocol is ACTIVE — click to clear and return to AUTO standby."
+      : "Emergency Protocol on standby — click to instantly open window, max fan & sound alarm."],
+  ];
+
+  hoverBindings.forEach(([id, getMsg]) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("mouseenter", () => {
+      heroTicker.hovering = true;
+      typeHeroMessage(getMsg(), true, state.alarm || state.emergency || state.liveDemoActive);
+    });
+    el.addEventListener("mouseleave", () => {
+      heroTicker.hovering = false;
+      const wrapEl = $("heroAiTicker");
+      if (wrapEl) wrapEl.classList.remove("interactive");
+    });
+  });
+}
+
+document.addEventListener("DOMContentLoaded", init);

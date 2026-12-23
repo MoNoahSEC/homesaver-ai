@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HomeSaver AI — Complete System Overview &amp; Interactive Circuit</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 11mm;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    :root {
+      --bg: #eef3f0;
+      --surface: #ffffff;
+      --sage: #e4efea;
+      --sage-deep: #3d7b60;
+      --peach: #faefe8;
+      --coral: #f08a5d;
+      --blue: #edf2fa;
+      --plum: #f3edf6;
+      --plum-deep: #523b56;
+      --ink: #222624;
+      --muted: #5b6661;
+      --border: #dfe8e3;
+      --danger: #d94a44;
+    }
+    body {
+      font-family: "Segoe UI", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.55;
+      padding: 24px 16px 48px;
+    }
+    .doc {
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--surface);
+      border-radius: 26px;
+      border: 1px solid var(--border);
+      box-shadow: 0 18px 50px rgba(24, 34, 29, 0.09);
+      overflow: hidden;
+    }
+    .hero {
+      background: linear-gradient(125deg, #d5e4de 0%, #eaf2ee 55%, #f9efe9 100%);
+      padding: 34px 36px 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .brand-wrap {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+    .brand-wrap h1 {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      color: #1d2320;
+    }
+    .brand-wrap p {
+      font-size: 13.5px;
+      color: #485651;
+      margin-top: 3px;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .pill {
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid #d4e0da;
+      color: #2f3b36;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+    }
+    .pill.coral {
+      background: #fdf0e9;
+      border-color: #f3c4ae;
+      color: #b5542b;
+    }
+    .content {
+      padding: 28px 36px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+    }
+    .section {
+      break-inside: avoid;
+    }
+    .section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1.5px solid #e9f0ec;
+      padding-bottom: 7px;
+    }
+    .section-head h2 {
+      font-size: 17px;
+      font-weight: 800;
+      color: #1f2522;
+      letter-spacing: -0.015em;
+    }
+    .section-head span {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--coral);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .lead-box {
+      background: #f7faf8;
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--coral);
+      border-radius: 14px;
+      padding: 15px 18px;
+      font-size: 13.5px;
+      color: #2e3633;
+    }
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .feat {
+      border-radius: 16px;
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+    }
+    .feat.s { background: var(--sage); }
+    .feat.p { background: var(--peach); }
+    .feat.b { background: var(--blue); }
+    .feat.m { background: var(--plum); }
+    .feat h3 {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #1f2422;
+      margin-bottom: 4px;
+    }
+    .feat p {
+      font-size: 12px;
+      color: #46504c;
+      line-height: 1.48;
+    }
+
+    /* ===== WOKWI-STYLE INTERACTIVE CIRCUIT STUDIO ===== */
+    .wokwi-shell {
+      background: #171d22;
+      border-radius: 20px;
+      border: 1px solid #2b353e;
+      overflow: hidden;
+      box-shadow: 0 14px 32px rgba(15, 22, 28, 0.22);
+    }
+    .wokwi-bar {
+      background: #1f272e;
+      padding: 11px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      border-bottom: 1px solid #2c3740;
+    }
+    .wokwi-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #e8f0ec;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .wokwi-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #44c788;
+      box-shadow: 0 0 8px #44c788;
+    }
+    .wokwi-shell.alarm .wokwi-dot {
+      background: #f05a52;
+      box-shadow: 0 0 10px #f05a52;
+    }
+    .wokwi-controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .wbtn {
+      border: 1px solid #3a4752;
+      background: #27313a;
+      color: #e4ece8;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 6px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .wbtn:hover { background: #33404c; }
+    .wbtn.active-safe {
+      background: #2f7d5b;
+      border-color: #49b383;
+      color: #ffffff;
+    }
+    .wbtn.active-alarm {
+      background: #c93b34;
+      border-color: #f47a74;
+      color: #ffffff;
+    }
+    .wbtn.print-btn {
+      background: #f08a5d;
+      border-color: #f08a5d;
+      color: #ffffff;
+    }
+    .wokwi-canvas-wrap {
+      padding: 14px;
+      background:
+        radial-gradient(#2c3742 1px, transparent 1px) 0 0 / 16px 16px,
+        #151b20;
+    }
+    .wokwi-status-strip {
+      background: #1c242b;
+      border-top: 1px solid #2b353e;
+      padding: 10px 16px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      font-size: 11px;
+      color: #c7d4ce;
+    }
+    .wstat {
+      background: #232d35;
+      border: 1px solid #313e49;
+      border-radius: 10px;
+      padding: 7px 10px;
+    }
+    .wstat .k {
+      font-size: 9.5px;
+      text-transform: uppercase;
+      color: #8ca098;
+      font-weight: 700;
+    }
+    .wstat .v {
+      font-size: 12px;
+      font-weight: 800;
+      color: #edf5f1;
+      margin-top: 2px;
+    }
+    .wokwi-shell.alarm .wstat.alert-hi {
+      border-color: #d9534f;
+      background: #362123;
+    }
+    .wokwi-shell.alarm .wstat.alert-hi .v {
+      color: #ff9d98;
+    }
+
+    /* SVG Live Animations */
+    .wire-flow {
+      stroke-dasharray: 8 10;
+      animation: flowPulse 1.3s linear infinite;
+    }
+    .wire-flow-fast {
+      stroke-dasharray: 7 7;
+      animation: flowPulse 0.55s linear infinite;
+    }
+    @keyframes flowPulse {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    #fanBlades {
+      transform-origin: 790px 120px;
+      transition: opacity 0.3s ease;
+    }
+    .wokwi-shell.alarm #fanBlades {
+      animation: spinFan 0.45s linear infinite;
+    }
+    @keyframes spinFan {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    #servoArm {
+      transform-origin: 790px 268px;
+      transition: transform 0.65s cubic-bezier(0.34, 1.4, 0.64, 1);
+      transform: rotate(0deg);
+    }
+    .wokwi-shell.alarm #servoArm {
+      transform: rotate(-90deg);
+    }
+    .gas-cloud {
+      opacity: 0.12;
+      transition: opacity 0.4s ease;
+    }
+    .wokwi-shell.alarm .gas-cloud {
+      opacity: 0.92;
+      animation: driftGas 1.8s ease-in-out infinite;
+    }
+    @keyframes driftGas {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(8px, -6px) scale(1.08); }
+    }
+    .sound-wave {
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    .wokwi-shell.alarm .sound-wave {
+      opacity: 1;
+      animation: pulseWave 0.9s ease-out infinite;
+    }
+    @keyframes pulseWave {
+      0% { opacity: 0.95; stroke-width: 2.4; }
+      100% { opacity: 0.1; stroke-width: 0.8; }
+    }
+    #statusLedGlow {
+      fill: #44c788;
+      opacity: 0.55;
+      animation: ledBreath 2s ease-in-out infinite;
+    }
+    .wokwi-shell.alarm #statusLedGlow {
+      fill: #ff564e;
+      opacity: 0.95;
+      animation: ledBreath 0.45s ease-in-out infinite;
+    }
+    @keyframes ledBreath {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 1; }
+    }
+
+    /* Tables & Architecture */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 11px;
+      border-bottom: 1px solid #ebefed;
+    }
+    th {
+      background: #f1f6f3;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #4f5d57;
+      font-weight: 800;
+    }
+    tbody tr:nth-child(even) { background: #fafcfb; }
+    .pin-chip {
+      display: inline-block;
+      background: #eef3f0;
+      border: 1px solid #d3dfd9;
+      color: #24302b;
+      font-family: Consolas, monospace;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .arch-flow {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .arch-step {
+      background: #f9fbfa;
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 13px 14px;
+      position: relative;
+    }
+    .arch-num {
+      display: inline-block;
+      background: var(--coral);
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 6px;
+    }
+    .arch-step h4 {
+      font-size: 12.5px;
+      font-weight: 800;
+      margin-bottom: 4px;
+      color: #202624;
+    }
+    .arch-step p {
+      font-size: 11.2px;
+      color: #535f5a;
+      line-height: 1.42;
+    }
+    .footer-bar {
+      background: #f4f8f6;
+      border-top: 1px solid var(--border);
+      padding: 16px 36px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      color: #5a6661;
+    }
+
+    @media (max-width: 780px) {
+      .features-grid, .arch-flow { grid-template-columns: 1fr; }
+      .wokwi-status-strip { grid-template-columns: repeat(2, 1fr); }
+      .hero, .content { padding: 20px; }
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; }
+      .doc { box-shadow: none; border: none; border-radius: 0; max-width: 100%; }
+      .wokwi-controls { display: none !important; }
+      .section { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="doc">
+    <header class="hero">
+      <div class="brand-wrap">
+        <svg width="46" height="46" viewBox="0 0 64 64" fill="none" aria-label="HomeSaver Logo">
+          <path d="M12 31L32 13L52 31V51C52 53.2 50.2 55 48 55H16C13.8 55 12 53.2 12 51V31Z" fill="#f08a5d" fill-opacity="0.22" stroke="#f08a5d" stroke-width="4" stroke-linejoin="round"/>
+          <path d="M24 38C24 33 32 25 32 25C32 25 40 33 40 38C40 42.4 36.4 46 32 46C27.6 46 24 42.4 24 38Z" fill="#f08a5d"/>
+        </svg>
+        <div>
+          <h1>HomeSaver AI</h1>
+          <p>Autonomous ESP32 Smart Gas Leak Protection, Telemetry &amp; AI Safety Suite</p>
+        </div>
+      </div>
+      <div class="hero-badges">
+        <span class="pill coral">ESP32 + MQ-2/5/6</span>
+        <span class="pill">PWA Mobile &amp; Desktop</span>
+        <span class="pill">Zero-App Native Push</span>
+        <span class="pill">HomeSaver AI Advisor</span>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- 1. EXECUTIVE OVERVIEW -->
+      <section class="section">
+        <div class="section-head">
+          <h2>1. Executive Overview</h2>
+          <span>Smart Gas Safety</span>
+        </div>
+        <div class="lead-box">
+          <strong>HomeSaver AI</strong> is an end-to-end smart home gas leak detection and automatic mitigation platform built around an <strong>ESP32 microcontroller</strong>, an <strong>MQ-2/5/6 combustible gas sensor</strong>, automated mechanical ventilation (5V Relay Exhaust Fan + SG90 Servo Window Shutter), and a synchronized <strong>Progressive Web App (PWA)</strong> dashboard. When a gas leak is detected, the hardware responds autonomously within milliseconds — opening the shutter to 90 degrees, powering the exhaust fan, sounding the active buzzer, and pushing an instant alert to linked phones without requiring third-party messaging apps.
+        </div>
+      </section>
+
+      <!-- 2. INTERACTIVE WOKWI-STYLE CIRCUIT DIAGRAM -->
+      <section class="section">
+        <div class="section-head">
+          <h2>2. Interactive Wokwi-Style Hardware Schematic</h2>
+          <span>Live Animated Diagram</span>
+        </div>
+        <div class="wokwi-shell" id="wokwiShell">
+          <div class="wokwi-bar">
+            <div class="wokwi-title">
+              <span class="wokwi-dot"></span>
+              <span id="wokwiModeLabel">Wokwi Circuit Simulation — Normal Air (Safe Standby)</span>
+            </div>
+            <div class="wokwi-controls">
+              <button class="wbtn active-safe" id="btnModeSafe" type="button">Normal Air (Safe)</button>
+              <button class="wbtn" id="btnModeLeak" type="button">Simulate Gas Leak</button>
+              <button class="wbtn print-btn" type="button" onclick="window.print()">Print / Save PDF</button>
+            </div>
+          </div>
+
+          <div class="wokwi-canvas-wrap">
+            <svg viewBox="0 0 900 410" width="100%" role="img" aria-label="HomeSaver ESP32 Wokwi Circuit">
+              <!-- POWER RAILS LEGEND -->
+              <rect x="16" y="14" width="248" height="32" rx="8" fill="#1e272e" stroke="#313f4b"/>
+              <circle cx="32" cy="30" r="5" fill="#e5534b"/><text x="42" y="34" font-size="10.5" fill="#d4e0da" font-weight="700">5V / 3.3V</text>
+              <circle cx="106" cy="30" r="5" fill="#6b7680"/><text x="116" y="34" font-size="10.5" fill="#d4e0da" font-weight="700">GND</text>
+              <circle cx="158" cy="30" r="5" fill="#f08a5d"/><text x="168" y="34" font-size="10.5" fill="#d4e0da" font-weight="700">GPIO Signal</text>
+
+              <!-- GAS CLOUD PARTICLES (LEFT OF MQ SENSOR) -->
+              <g class="gas-cloud">
+                <circle cx="52" cy="112" r="18" fill="#f08a5d" fill-opacity="0.30"/>
+                <circle cx="72" cy="96" r="14" fill="#ff7c66" fill-opacity="0.34"/>
+                <circle cx="64" cy="126" r="12" fill="#f5a47c" fill-opacity="0.36"/>
+                <text x="26" y="76" font-size="10" font-weight="800" fill="#ff9f87">LPG / CH4 LEAK</text>
+              </g>
+
+              <!-- COMPONENT 1: MQ-2/5/6 GAS SENSOR -->
+              <g transform="translate(82, 82)">
+                <rect x="0" y="0" width="112" height="84" rx="10" fill="#214669" stroke="#4d82b0" stroke-width="2"/>
+                <circle cx="56" cy="36" r="22" fill="#b8c4cc" stroke="#6d7b85" stroke-width="3"/>
+                <circle cx="56" cy="36" r="14" fill="#829099" stroke="#4e5a63" stroke-width="1.5" stroke-dasharray="3 2"/>
+                <text x="56" y="73" text-anchor="middle" font-size="10.5" font-weight="800" fill="#ffffff">MQ-2 / 5 / 6</text>
+                <!-- Sensor Pins -->
+                <rect x="112" y="16" width="12" height="6" rx="2" fill="#d9b25f"/>
+                <rect x="112" y="32" width="12" height="6" rx="2" fill="#d9b25f"/>
+                <rect x="112" y="48" width="12" height="6" rx="2" fill="#d9b25f"/>
+                <text x="106" y="22" text-anchor="end" font-size="8.5" fill="#c7e2ff" font-weight="700">VCC</text>
+                <text x="106" y="38" text-anchor="end" font-size="8.5" fill="#c7e2ff" font-weight="700">GND</text>
+                <text x="106" y="54" text-anchor="end" font-size="8.5" fill="#ffcf9e" font-weight="700">AO</text>
+              </g>
+
+              <!-- VOLTAGE DIVIDER (10k + 20k) -->
+              <g transform="translate(226, 118)">
+                <rect x="0" y="0" width="96" height="62" rx="9" fill="#232e37" stroke="#4b5e6d" stroke-width="1.5"/>
+                <text x="48" y="15" text-anchor="middle" font-size="9" font-weight="800" fill="#f5c686">3.3V DIVIDER</text>
+                <!-- 10k Resistor -->
+                <rect x="12" y="24" width="32" height="10" rx="3" fill="#d7b88a" stroke="#7d6442"/>
+                <text x="28" y="46" text-anchor="middle" font-size="8.5" fill="#d8e3de" font-weight="700">10k&Omega;</text>
+                <!-- 20k Resistor -->
+                <rect x="52" y="24" width="32" height="10" rx="3" fill="#d7b88a" stroke="#7d6442"/>
+                <text x="68" y="46" text-anchor="middle" font-size="8.5" fill="#d8e3de" font-weight="700">20k&Omega;</text>
+                <text x="48" y="57" text-anchor="middle" font-size="8" fill="#8fa89d">Protects ADC</text>
+              </g>
+
+              <!-- COMPONENT 2: ESP32 DEVKIT V1 (CENTER) -->
+              <g transform="translate(366, 62)">
+                <rect x="0" y="0" width="168" height="278" rx="14" fill="#1e2429" stroke="#4b5b67" stroke-width="2.2"/>
+                <!-- USB Port -->
+                <rect x="64" y="-8" width="40" height="16" rx="3" fill="#aeb8bf" stroke="#5d6870"/>
+                <text x="84" y="22" text-anchor="middle" font-size="8.5" fill="#9fb2aa" font-weight="700">USB 115200 / BLE</text>
+                <!-- RF Shield -->
+                <rect x="34" y="34" width="100" height="84" rx="7" fill="#c7d0d6" stroke="#77848d" stroke-width="1.5"/>
+                <text x="84" y="68" text-anchor="middle" font-size="13" font-weight="900" fill="#1d2429">ESP32</text>
+                <text x="84" y="84" text-anchor="middle" font-size="9.5" font-weight="700" fill="#3a4750">WROOM-32</text>
+                <text x="84" y="100" text-anchor="middle" font-size="8.5" font-weight="700" fill="#c45d35">HomeSaver-ESP32</text>
+                <!-- Status LED on GPIO 2 -->
+                <circle cx="84" cy="144" r="11" id="statusLedGlow"/>
+                <circle cx="84" cy="144" r="5" fill="#ffffff" fill-opacity="0.85"/>
+                <text x="84" y="167" text-anchor="middle" font-size="9" font-weight="700" fill="#d0ddd7">STATUS LED (GPIO 2)</text>
+
+                <!-- Left Pin Labels -->
+                <circle cx="12" cy="84" r="4.5" fill="#f08a5d"/><text x="22" y="87" font-size="9.5" font-weight="700" fill="#f5c686">GPIO 34 (ADC)</text>
+                <circle cx="12" cy="212" r="4.5" fill="#e5534b"/><text x="22" y="215" font-size="9.5" font-weight="700" fill="#f29b96">VIN 5V / 3V3</text>
+                <circle cx="12" cy="240" r="4.5" fill="#7c8791"/><text x="22" y="243" font-size="9.5" font-weight="700" fill="#b7c2cc">GND</text>
+
+                <!-- Right Pin Labels -->
+                <circle cx="156" cy="70" r="4.5" fill="#46b984"/><text x="146" y="73" text-anchor="end" font-size="9.5" font-weight="700" fill="#8be3b8">GPIO 26</text>
+                <circle cx="156" cy="186" r="4.5" fill="#6aa5f0"/><text x="146" y="189" text-anchor="end" font-size="9.5" font-weight="700" fill="#a5ccff">GPIO 27</text>
+                <circle cx="156" cy="248" r="4.5" fill="#d48cf5"/><text x="146" y="251" text-anchor="end" font-size="9.5" font-weight="700" fill="#e8bfff">GPIO 25</text>
+              </g>
+
+              <!-- COMPONENT 3: 5V RELAY + EXHAUST FAN (TOP RIGHT) -->
+              <g transform="translate(612, 46)">
+                <rect x="0" y="0" width="106" height="96" rx="10" fill="#1e493b" stroke="#46b984" stroke-width="2"/>
+                <rect x="20" y="16" width="66" height="44" rx="5" fill="#2c6eb5" stroke="#7fb4ec" stroke-width="1.5"/>
+                <text x="53" y="42" text-anchor="middle" font-size="9.5" font-weight="800" fill="#ffffff">5V RELAY</text>
+                <text x="53" y="75" text-anchor="middle" font-size="9" font-weight="700" fill="#b3ecd2">ACTIVE LOW</text>
+                <text x="53" y="88" text-anchor="middle" font-size="8.5" fill="#88c7aa">IN &rarr; GPIO 26</text>
+              </g>
+              <!-- Exhaust Fan Graphic -->
+              <g>
+                <circle cx="790" cy="120" r="48" fill="#222c34" stroke="#46b984" stroke-width="2.5"/>
+                <g id="fanBlades">
+                  <path d="M790 120 C782 88 806 78 812 98 C816 112 802 118 790 120 Z" fill="#6cd3a1"/>
+                  <path d="M790 120 C822 112 832 136 812 142 C798 146 792 132 790 120 Z" fill="#6cd3a1"/>
+                  <path d="M790 120 C798 152 774 162 768 142 C764 128 778 122 790 120 Z" fill="#6cd3a1"/>
+                  <path d="M790 120 C758 128 748 104 768 98 C782 94 788 108 790 120 Z" fill="#6cd3a1"/>
+                </g>
+                <circle cx="790" cy="120" r="10" fill="#1a2229" stroke="#b9f0d4" stroke-width="2"/>
+                <text x="790" y="183" text-anchor="middle" font-size="10.5" font-weight="800" fill="#e0f2ea">EXHAUST FAN</text>
+              </g>
+
+              <!-- COMPONENT 4: SG90 SERVO WINDOW SHUTTER (MIDDLE RIGHT) -->
+              <g transform="translate(612, 212)">
+                <rect x="0" y="0" width="114" height="76" rx="10" fill="#1d3552" stroke="#6aa5f0" stroke-width="2"/>
+                <text x="57" y="24" text-anchor="middle" font-size="10.5" font-weight="800" fill="#ffffff">SG90 SERVO</text>
+                <text x="57" y="41" text-anchor="middle" font-size="9" font-weight="700" fill="#a5ccff">Window Shutter</text>
+                <text x="57" y="56" text-anchor="middle" font-size="8.5" fill="#d2e4ff">0&deg; Closed / 90&deg; Open</text>
+                <text x="57" y="69" text-anchor="middle" font-size="8.5" fill="#9bc2f5">SIG &rarr; GPIO 27</text>
+              </g>
+              <!-- Animated Servo Horn -->
+              <g>
+                <circle cx="790" cy="268" r="34" fill="#1f2a34" stroke="#6aa5f0" stroke-width="2"/>
+                <line x1="790" y1="268" x2="818" y2="268" stroke="#475866" stroke-width="1.5" stroke-dasharray="3 3"/>
+                <line x1="790" y1="268" x2="790" y2="240" stroke="#475866" stroke-width="1.5" stroke-dasharray="3 3"/>
+                <g id="servoArm">
+                  <rect x="786" y="263" width="38" height="10" rx="5" fill="#f08a5d" stroke="#ffffff" stroke-width="1.5"/>
+                </g>
+                <circle cx="790" cy="268" r="7" fill="#ffffff"/>
+                <text x="790" y="317" text-anchor="middle" font-size="10" font-weight="800" fill="#cbe0ff" id="servoAngleSvg">SHUTTER: 0&deg; CLOSED</text>
+              </g>
+
+              <!-- COMPONENT 5: ACTIVE BUZZER (BOTTOM RIGHT) -->
+              <g transform="translate(612, 314)">
+                <rect x="0" y="0" width="114" height="68" rx="10" fill="#3a2544" stroke="#d48cf5" stroke-width="2"/>
+                <circle cx="30" cy="34" r="17" fill="#191c20" stroke="#d48cf5" stroke-width="2"/>
+                <circle cx="30" cy="34" r="5" fill="#c7d0d6"/>
+                <text x="76" y="29" text-anchor="middle" font-size="10" font-weight="800" fill="#ffffff">BUZZER</text>
+                <text x="76" y="44" text-anchor="middle" font-size="8.5" fill="#e9c8fa">Active 5V/3.3V</text>
+                <text x="76" y="57" text-anchor="middle" font-size="8.5" fill="#d48cf5">+ &rarr; GPIO 25</text>
+              </g>
+              <!-- Acoustic Sound Waves -->
+              <g class="sound-wave">
+                <path d="M736 336 Q748 348 736 360" fill="none" stroke="#f08a5d" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M746 328 Q764 348 746 368" fill="none" stroke="#ff7a6b" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M757 320 Q780 348 757 376" fill="none" stroke="#ff9f87" stroke-width="1.8" stroke-linecap="round"/>
+              </g>
+
+              <!-- ANIMATED JUMPER WIRES -->
+              <path d="M206 133 L226 133" stroke="#f08a5d" stroke-width="3.2" fill="none"/>
+              <path d="M322 146 L378 146" stroke="#f08a5d" stroke-width="3.2" fill="none"/>
+              <path d="M206 133 L378 146" stroke="#ffd8bf" stroke-width="2" fill="none" class="wire-flow"/>
+
+              <path d="M522 132 L566 132 L566 96 L612 96" stroke="#46b984" stroke-width="3.2" fill="none"/>
+              <path d="M522 132 L566 132 L566 96 L612 96" stroke="#c3ffe1" stroke-width="2" fill="none" class="wire-flow-fast"/>
+              <path d="M718 96 L742 96 L742 120" stroke="#46b984" stroke-width="3" fill="none"/>
+
+              <path d="M522 248 L612 248" stroke="#6aa5f0" stroke-width="3.2" fill="none"/>
+              <path d="M522 248 L612 248" stroke="#d4e8ff" stroke-width="2" fill="none" class="wire-flow"/>
+              <path d="M726 268 L756 268" stroke="#6aa5f0" stroke-width="3" fill="none"/>
+
+              <path d="M522 310 L568 310 L568 348 L612 348" stroke="#d48cf5" stroke-width="3.2" fill="none"/>
+              <path d="M522 310 L568 310 L568 348 L612 348" stroke="#f5dcff" stroke-width="2" fill="none" class="wire-flow-fast"/>
+
+              <path d="M206 101 L216 101 L216 274 L378 274" stroke="#e5534b" stroke-width="2.2" fill="none" stroke-opacity="0.75"/>
+              <path d="M206 117 L210 117 L210 302 L378 302" stroke="#7c8791" stroke-width="2.2" fill="none" stroke-opacity="0.75"/>
+            </svg>
+          </div>
+
+          <div class="wokwi-status-strip">
+            <div class="wstat alert-hi"><div class="k">MQ Sensor (GPIO 34)</div><div class="v" id="stGas">320 ADC &bull; SAFE</div></div>
+            <div class="wstat alert-hi"><div class="k">Exhaust Fan (GPIO 26)</div><div class="v" id="stFan">OFF (Standby)</div></div>
+            <div class="wstat alert-hi"><div class="k">SG90 Shutter (GPIO 27)</div><div class="v" id="stServo">0&deg; CLOSED</div></div>
+            <div class="wstat alert-hi"><div class="k">Active Buzzer (GPIO 25)</div><div class="v" id="stBuzzer">SILENT</div></div>
+            <div class="wstat alert-hi"><div class="k">Phone Push Alert</div><div class="v" id="stPush">ARMED</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. CORE ADVANTAGES & CAPABILITIES -->
+      <section class="section">
+        <div class="section-head">
+          <h2>3. Key System Features &amp; Advantages</h2>
+          <span>8 Core Pillars</span>
+        </div>
+        <div class="features-grid">
+          <div class="feat s">
+            <h3>Autonomous Hardware Fail-Safe</h3>
+            <p>Gas detection, exhaust fan relay switching, servo shutter actuation, and buzzer alarms execute directly on the ESP32 — keeping the home protected even if Wi-Fi or the laptop is offline.</p>
+          </div>
+          <div class="feat p">
+            <h3>Self-Healing USB Auto-Bridge &amp; BLE</h3>
+            <p>The background Python bridge automatically detects the ESP32 COM port (CP2102/CH340/FTDI), performs soft resets if telemetry stalls, and pauses cleanly during firmware flashing.</p>
+          </div>
+          <div class="feat b">
+            <h3>1-Click Browser Firmware Installer</h3>
+            <p>Built-in ESP Web Tools integration flashes the compiled merged firmware straight from Chrome over USB with zero Arduino IDE setup or library installation required.</p>
+          </div>
+          <div class="feat m">
+            <h3>Zero-App Native Phone Push Alerts</h3>
+            <p>Encrypted RFC 8291 (AES-128-GCM + VAPID) Web Push delivers urgent vibrating gas leak alerts straight to linked smartphones even when the browser is closed.</p>
+          </div>
+          <div class="feat b">
+            <h3>Permanent Fixed Public Link</h3>
+            <p>Configured with a fixed public tunnel domain (<code>homesaver-mohamed.serveo.net</code>) plus automatic Cloudflare fallback so mobile access remains stable across restarts.</p>
+          </div>
+          <div class="feat s">
+            <h3>Full Mobile-Desktop Parity PWA</h3>
+            <p>Installable Progressive Web App delivering identical live gauges, manual override controls, safety analytics, and floating HomeSaver AI access on both phones and laptops.</p>
+          </div>
+          <div class="feat p">
+            <h3>Local HomeSaver AI Safety Advisor</h3>
+            <p>On-device AI assistant analyzes live gas trends, slope rate, baseline drift, and ventilation state to provide immediate, privacy-first safety recommendations.</p>
+          </div>
+          <div class="feat m">
+            <h3>Printable Daily, Weekly &amp; Monthly Reports</h3>
+            <p>Vector-based A4 safety reports with timeline curves, safety distribution donuts, daily peak comparison bars, and structured incident tables ready for print or PDF export.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. HARDWARE PINOUT TABLE -->
+      <section class="section">
+        <div class="section-head">
+          <h2>4. Verified Hardware Pinout &amp; Electrical Specification</h2>
+          <span>ESP32 DevKit v1</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Component</th>
+              <th>Signal Pin</th>
+              <th>ESP32 GPIO</th>
+              <th>Operating Logic / Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>MQ-2 / MQ-5 / MQ-6 Gas Sensor</strong></td>
+              <td>AO (Analog Out)</td>
+              <td><span class="pin-chip">GPIO 34</span></td>
+              <td>Connected through 10k&Omega; + 20k&Omega; voltage divider to keep ADC input safely within 0&ndash;3.3V</td>
+            </tr>
+            <tr>
+              <td><strong>5V Relay Module (Exhaust Fan)</strong></td>
+              <td>IN</td>
+              <td><span class="pin-chip">GPIO 26</span></td>
+              <td>Active-LOW logic (<code>RELAY_ACTIVE_LOW = true</code>); powers ventilation fan during leaks</td>
+            </tr>
+            <tr>
+              <td><strong>SG90 Micro Servo (Window Shutter)</strong></td>
+              <td>Signal (Orange)</td>
+              <td><span class="pin-chip">GPIO 27</span></td>
+              <td>PWM 50Hz control: 0&deg; = Closed standby, 90&deg; = Full ventilation open</td>
+            </tr>
+            <tr>
+              <td><strong>Active Piezo Buzzer</strong></td>
+              <td>Positive (+)</td>
+              <td><span class="pin-chip">GPIO 25</span></td>
+              <td>Immediate local acoustic alarm on gas threshold breach; supports remote mute</td>
+            </tr>
+            <tr>
+              <td><strong>Onboard Status LED</strong></td>
+              <td>Anode</td>
+              <td><span class="pin-chip">GPIO 2</span></td>
+              <td>Visual heartbeat &amp; rapid alarm blink indicator</td>
+            </tr>
+            <tr>
+              <td><strong>Communications</strong></td>
+              <td>USB / BLE</td>
+              <td><span class="pin-chip">UART0 / BLE</span></td>
+              <td>USB Serial at 115200 baud + Bluetooth Low Energy (<code>HomeSaver-ESP32</code>)</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 5. SYSTEM ARCHITECTURE FLOW -->
+      <section class="section">
+        <div class="section-head">
+          <h2>5. End-to-End Architecture Pipeline</h2>
+          <span>Hardware to Cloud-Free Mobile</span>
+        </div>
+        <div class="arch-flow">
+          <div class="arch-step">
+            <span class="arch-num">STEP 1</span>
+            <h4>ESP32 Edge Sensing</h4>
+            <p>Samples MQ sensor ADC, computes baseline &amp; PPM/LEL, drives relay, servo, and buzzer autonomously.</p>
+          </div>
+          <div class="arch-step">
+            <span class="arch-num">STEP 2</span>
+            <h4>Self-Healing Bridge</h4>
+            <p>Python server auto-scans COM ports, heals stalls via RTS reset, and streams live JSON over WebSocket (/ws).</p>
+          </div>
+          <div class="arch-step">
+            <span class="arch-num">STEP 3</span>
+            <h4>PWA &amp; HomeSaver AI</h4>
+            <p>Synced Mindnest dashboard on laptop &amp; phone with live charts, A4 safety reports, and local AI guidance.</p>
+          </div>
+          <div class="arch-step">
+            <span class="arch-num">STEP 4</span>
+            <h4>Fixed Link &amp; Push</h4>
+            <p>Permanent HTTPS tunnel plus encrypted Web Push notifications deliver instant mobile alerts with zero extra apps.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer-bar">
+      <span><strong>HomeSaver AI</strong> &bull; Smart Gas Leak Detection &amp; Mitigation System</span>
+      <span>Hardware Spec v2.0 &bull; Local-First Architecture</span>
+    </footer>
+  </div>
+
+  <script>
+    const shell = document.getElementById("wokwiShell");
+    const modeLabel = document.getElementById("wokwiModeLabel");
+    const btnSafe = document.getElementById("btnModeSafe");
+    const btnLeak = document.getElementById("btnModeLeak");
+    const stGas = document.getElementById("stGas");
+    const stFan = document.getElementById("stFan");
+    const stServo = document.getElementById("stServo");
+    const stBuzzer = document.getElementById("stBuzzer");
+    const stPush = document.getElementById("stPush");
+    const servoAngleSvg = document.getElementById("servoAngleSvg");
+
+    function setCircuitMode(isAlarm) {
+      shell.classList.toggle("alarm", isAlarm);
+      btnSafe.className = isAlarm ? "wbtn" : "wbtn active-safe";
+      btnLeak.className = isAlarm ? "wbtn active-alarm" : "wbtn";
+      if (isAlarm) {
+        modeLabel.textContent = "Wokwi Circuit Simulation — GAS LEAK DETECTED (Auto-Protection Active)";
+        stGas.textContent = "2480 ADC • ALARM";
+        stFan.textContent = "ON (Ventilating)";
+        stServo.textContent = "90° OPEN";
+        stBuzzer.textContent = "ACTIVE ALARM";
+        stPush.textContent = "PUSH SENT";
+        servoAngleSvg.textContent = "SHUTTER: 90° OPEN";
+      } else {
+        modeLabel.textContent = "Wokwi Circuit Simulation — Normal Air (Safe Standby)";
+        stGas.textContent = "320 ADC • SAFE";
+        stFan.textContent = "OFF (Standby)";
+        stServo.textContent = "0° CLOSED";
+        stBuzzer.textContent = "SILENT";
+        stPush.textContent = "ARMED";
+        servoAngleSvg.textContent = "SHUTTER: 0° CLOSED";
+      }
+    }
+
+    btnSafe.addEventListener("click", () => setCircuitMode(false));
+    btnLeak.addEventListener("click", () => setCircuitMode(true));
+  </script>
+</body>
+</html>

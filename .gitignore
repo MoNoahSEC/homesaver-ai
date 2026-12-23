@@ -1,0 +1,28 @@
+# HomeSaver AI — Git Ignore Rules
+
+# Secrets & Runtime Data (NEVER commit)
+data/
+vapid_keys.json
+push_subscriptions.json
+ntfy_config.json
+current_tunnel_url.txt
+tunnel_config.txt
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Firmware build bloat (keep merged.bin & manifest.json if desired)
+firmware/*.elf
+firmware/*.map
+.arduino-cli/
+
+# OS / Windows / IDE artifacts
+Microsoft/
+.DS_Store
+Thumbs.db
+*.tmp

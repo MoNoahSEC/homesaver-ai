@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HomeSaver AI</title>
+<style>
+:root{--canvas-bg:#eef2f0;--shell-bg:#ffffff;--text-dark:#232026;--text-muted:#7c7983;--nav-active:#252228;--plum-btn:#523b56;--plum-btn-hover:#412d45;--coral:#f08a5d;--hero-start:#d3dfdb;--hero-end:#e6eeeb;--card-blue:#b4bdd2;--card-peach:#e5ac8c;--card-olive:#b7af9b;--card-teal:#99b8b4;--card-lavender:#c4bbc7;--card-gold:#cdc8a6;--card-sand:#c8b6a6;--danger:#d64c44;--safe:#2d7d53;--warn:#c97a16;--border-soft:#e6eae8}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--canvas-bg);color:var(--text-dark);font-family:"Plus Jakarta Sans","Segoe UI Variable","Inter",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow:hidden;height:100vh}
+#stage{position:absolute;left:50%;top:50%;width:1280px;height:720px}
+.s{position:absolute;inset:16px 16px 70px;background:var(--shell-bg);border-radius:28px;padding:36px 48px;display:flex;flex-direction:column;gap:18px;opacity:0;visibility:hidden;transform:translateY(24px);transition:.6s cubic-bezier(.22,1,.36,1)}
+.s.on{opacity:1;visibility:visible;transform:none}
+.hero{background:linear-gradient(135deg,var(--hero-start),var(--hero-end));align-items:center;justify-content:center;text-align:center}
+h1{font-size:66px}h2{font-size:36px}h3{font-size:21px;margin-bottom:8px}p,li,td{font-size:17px;line-height:1.5}
+.g{display:grid;gap:18px;flex:1;min-height:0}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.c{border-radius:26px;padding:24px;background:var(--c,var(--canvas-bg));transition:transform .3s}.c:hover{transform:translateY(-4px)}
+.s.on .c{animation:in .7s cubic-bezier(.22,1,.36,1) var(--d,0s) backwards}
+.c:nth-child(2){--d:.1s}.c:nth-child(3){--d:.2s}.c:nth-child(4){--d:.3s}
+@keyframes in{from{opacity:0;transform:translateY(20px)}}
+.blue{--c:var(--card-blue)}.peach{--c:var(--card-peach)}.olive{--c:var(--card-olive)}.teal{--c:var(--card-teal)}.lav{--c:var(--card-lavender)}.gold{--c:var(--card-gold)}.sand{--c:var(--card-sand)}
+.big{display:block;font-size:64px;font-weight:800;margin-bottom:14px}
+.orb{width:150px;height:150px;flex:none;background:var(--coral);border-radius:42% 58% 54% 46%/58% 46% 54% 42%;animation:waterMorph 6s ease-in-out infinite,ripple 2.4s infinite;--glow:240,138,93}
+@keyframes waterMorph{50%{border-radius:58% 42% 45% 55%/45% 55% 45% 55%;transform:scale(1.06)}}
+@keyframes ripple{from{box-shadow:0 0 0 0 rgba(var(--glow),.5)}to{box-shadow:0 0 0 34px rgba(var(--glow),0)}}
+.pills{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}.pill,button{border:0;border-radius:40px;padding:10px 20px;font-family:inherit;font-weight:600;font-size:15px;background:var(--canvas-bg);color:var(--text-dark)}
+button{cursor:pointer}button:focus-visible{outline:3px solid var(--coral)}
+.main,button.sel{background:var(--plum-btn);color:#fff}.main:hover{background:var(--plum-btn-hover)}
+svg text{font:600 13px system-ui,sans-serif;fill:var(--text-dark)}
+.w{fill:none;stroke:var(--text-muted);stroke-width:4}.alarm .w{stroke:var(--coral);stroke-dasharray:10 8;animation:flow .6s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-36}}
+.spin,.gas,.wave{transform-box:fill-box;transform-origin:center}
+.spin{animation:spin 4s linear infinite paused}.alarm .spin{animation-duration:.5s;animation-play-state:running}
+@keyframes spin{to{transform:rotate(360deg)}}
+#shut{transform-origin:770px 290px;transition:transform .8s}.alarm #shut{transform:rotate(-90deg)}
+.gas,.wave{opacity:0}.alarm .gas{animation:drift 2.4s infinite}.alarm .wave{animation:wv 1s infinite}
+@keyframes drift{30%{opacity:.6}to{transform:translate(50px,-40px) scale(1.6)}}
+@keyframes wv{from{opacity:1;transform:scale(.6)}to{transform:scale(1.5)}}
+#led{fill:var(--safe)}.alarm #led{fill:var(--danger)}
+table{width:100%;border-collapse:collapse}td{padding:13px 8px;border-bottom:1px solid var(--border-soft)}td:last-child{font-weight:700;text-align:right}
+.flow{display:flex;align-items:center;gap:10px;flex:1}.flow .c{flex:1;height:240px}.flow b{width:34px;height:5px;background:repeating-linear-gradient(90deg,var(--coral) 0 8px,transparent 8px 14px);animation:mv .6s linear infinite}
+@keyframes mv{to{background-position:14px 0}}
+.phone{width:260px;border:10px solid var(--nav-active);border-radius:40px;padding:40px 12px;background:var(--hero-end);justify-self:center;overflow:hidden}
+.note{background:#fff;border-radius:18px;padding:14px;border-left:6px solid var(--danger)}.s.on .note{animation:drop 1s .5s cubic-bezier(.22,1,.36,1) backwards}
+@keyframes drop{from{opacity:0;transform:translateY(-90px)}}
+.line{stroke-dasharray:900}.s.on .line{animation:draw 2s}@keyframes draw{from{stroke-dashoffset:900}}
+#bar{position:fixed;top:0;left:0;height:4px;background:var(--coral);transition:width .4s}
+#dock{position:fixed;bottom:10px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;background:#fff;border-radius:40px;padding:6px 10px;white-space:nowrap;z-index:5}
+#dock button{padding:7px 14px}#dots{display:flex;gap:5px}#dots button{padding:0;width:9px;height:9px}#dots button.sel{background:var(--coral);width:22px}
+.grid #stage{transform:none!important;position:static;width:auto;height:100vh;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,320px);justify-content:center;gap:12px;padding:16px 0 80px;align-content:start}
+.grid .s{position:static;opacity:1;visibility:visible;transform:none;width:1248px;height:634px;zoom:.256;cursor:pointer}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.alarm .gas{opacity:.6}}
+</style></head><body>
+<div id="bar"></div>
+<main id="stage">
+
+<section class="s hero"><div class="orb"></div><h1>HomeSaver AI</h1><p>Autonomous Smart Gas Leak Protection & Live Safety Suite</p>
+<div class="pills"><span class="pill" style="background:var(--card-peach)">Gas sensing</span><span class="pill" style="background:var(--card-teal)">Auto ventilation</span><span class="pill" style="background:var(--card-lavender)">Phone alerts</span></div>
+<button class="main" onclick="go(1)">Start Presentation</button></section>
+
+<section class="s"><h2>Gas leaks are easy to miss</h2><div class="g g3">
+<div class="c peach"><span class="big"><i data-n="1.8">0</i>%</span><h3>A silent danger</h3><p>LPG can ignite from about this concentration in air (methane: about 5%). A leak can build up while people sleep.</p></div>
+<div class="c lav"><span class="big"><i data-n="0">0</i></span><h3>Actions taken</h3><p>A conventional buzzer only makes noise. With nobody home, nothing ventilates the room.</p></div>
+<div class="c blue"><span class="big"><i data-n="100">0</i>%</span><h3>Cloud dependence</h3><p>A cloud-only IoT system loses its remote control logic when Wi-Fi drops.</p></div></div></section>
+
+<section class="s"><h2>Meet HomeSaver AI</h2><div class="g g2">
+<div class="c peach"><h3>Autonomous Hardware Fail-Safe</h3><p>The ESP32 runs the fan, shutter and buzzer on its own.</p></div>
+<div class="c teal"><h3>Synced Mobile-Desktop PWA</h3><p>One live dashboard on phone and laptop.</p></div>
+<div class="c blue"><h3>Zero-App Native Phone Push</h3><p>Alerts arrive through the browser, with no app store install.</p></div>
+<div class="c gold"><h3>On-Device HomeSaver AI Advisor</h3><p>Local safety guidance based on live readings.</p></div></div></section>
+
+<section class="s" id="demo"><div style="display:flex;justify-content:space-between;align-items:center"><h2>Live circuit demo</h2><div class="pills"><button id="bn" class="sel" onclick="sim(0)">Normal Air (Safe)</button><button id="bg" onclick="sim(1)">Simulate Gas Leak (Alarm)</button></div></div>
+<svg viewBox="0 0 1100 370" style="flex:1;min-height:0;width:100%">
+<path class="w" d="M190 90H300V150H420M660 130H760V80H850M660 190H720V290H770M660 240H690V340H520M420 240H300V300H190"/>
+<rect x="420" y="70" width="240" height="220" rx="16" fill="#252228"/><rect x="490" y="85" width="100" height="70" rx="6" fill="#c8b6a6"/><text x="540" y="200" text-anchor="middle" style="fill:#fff">ESP32 DevKit v1</text>
+<circle cx="100" cy="85" r="55" fill="#c8b6a6"/><circle cx="100" cy="85" r="32" fill="#7c7983"/><text x="30" y="165">MQ-2/5/6 AO, 10kΩ + 20kΩ, GPIO 34</text>
+<g class="gas" fill="#cdc8a6"><circle cx="60" cy="60" r="25"/></g><g class="gas" fill="#cdc8a6" style="animation-delay:.8s"><circle cx="120" cy="40" r="20"/></g>
+<rect x="850" y="30" width="110" height="110" rx="20" fill="#99b8b4"/><g class="spin" fill="#252228"><circle cx="905" cy="85" r="42" fill="none"/><path d="M905 85q-10-55 25-35zM905 85q55-10 35 25zM905 85q10 55-25 35zM905 85q-55 10-35-25z"/></g><text x="810" y="165">5V relay + exhaust fan, GPIO 26</text>
+<rect x="760" y="270" width="140" height="80" rx="10" fill="#b4bdd2"/><rect id="shut" x="770" y="283" width="110" height="14" rx="6" fill="#523b56"/><text x="760" y="366">SG90 shutter, GPIO 27</text>
+<circle cx="490" cy="340" r="27" fill="#252228"/><g class="wave" fill="none" stroke="#d64c44" stroke-width="3"><circle cx="490" cy="340" r="30"/></g><text x="325" y="345">Buzzer, GPIO 25</text>
+<circle id="led" cx="160" cy="300" r="22"/><text x="100" y="350">LED, GPIO 2</text></svg>
+<div class="g g4" style="flex:none;text-align:center"><span class="pill" id="t0"></span><span class="pill" id="t1"></span><span class="pill" id="t2"></span><span class="pill" id="t3"></span></div></section>
+
+<section class="s"><h2>Verified hardware and wiring</h2><div class="g g2"><div class="c"><table>
+<tr><td>Gas sensor AO (via divider)<td>GPIO 34<tr><td>Fan relay<td>GPIO 26<tr><td>SG90 servo (0° closed, 90° open)<td>GPIO 27<tr><td>Active buzzer<td>GPIO 25<tr><td>Status LED<td>GPIO 2<tr><td>BLE name<td>HomeSaver-ESP32<tr><td>USB serial<td>115200 baud</table></div>
+<div class="g"><div class="c teal"><h3>10kΩ + 20kΩ voltage divider</h3><p>Scales the sensor’s 5V output by two thirds (about 3.3V at most), protecting the ESP32 ADC input.</p></div>
+<div class="c peach"><h3>RELAY_ACTIVE_LOW = true</h3><p>The firmware knows a LOW signal turns the relay on, so fan switching is predictable.</p></div></div></div></section>
+
+<section class="s"><h2>From sensor to your phone</h2><div class="flow">
+<div class="c peach"><h3>1. ESP32 Edge Sensing</h3><p>Reads gas and acts locally.</p></div><b></b>
+<div class="c gold"><h3>2. Self-Healing USB/BLE Bridge</h3><p>Carries readings and commands.</p></div><b></b>
+<div class="c teal"><h3>3. Python WebSocket Server (/ws)</h3><p>Syncs every client.</p></div><b></b>
+<div class="c blue"><h3>4. Synced PWA + Native Push</h3><p>Shows status and raises alerts.</p></div></div></section>
+
+<section class="s"><h2>Easy to connect and flash</h2><div class="g g3">
+<div class="c olive"><h3>Self-Healing USB Auto-Bridge</h3><p>Scans COM ports, recovers stalls with an RTS soft reset, and pauses during flashing.</p></div>
+<div class="c lav"><h3>1-Click Browser Firmware Installer</h3><p>Flash compiled ESP32 firmware straight from Chrome, with no Arduino IDE setup.</p></div>
+<div class="c sand"><h3>Universal Multi-Device Control</h3><p>Control fan, shutter and buzzer from any connected phone or laptop, synced instantly.</p></div></div></section>
+
+<section class="s"><h2>Alerts without installing an app</h2><div class="g g3">
+<div class="c blue"><h3>Encrypted Web Push</h3><p>RFC 8291 payload encryption (AES-128-GCM) with VAPID server identification.</p></div>
+<div class="phone"><div class="note"><h3>GAS LEAK DETECTED</h3><p>Fan ON, Shutter 90° Open</p></div></div>
+<div class="c teal"><h3>Permanent public link</h3><p>The same address every time. Push can arrive with the browser closed, depending on the phone and an internet connection.</p></div></div></section>
+
+<section class="s"><h2>Your local safety advisor</h2><div class="g g2" style="align-items:center;justify-items:center">
+<div class="orb" id="ai" style="width:240px;height:240px"></div>
+<div><div class="pills"><button class="sel" onclick="ai(this,'45,125,83')">Listening</button><button onclick="ai(this,'82,59,86')">Thinking</button><button onclick="ai(this,'240,138,93')">Speaking</button></div>
+<div class="c gold" style="margin-top:24px"><h3>Sample diagnostics</h3><p>Gas slope: rising quickly<br>Baseline drift: within normal range<br>Guidance: open windows, avoid switches and flames, leave the area.</p></div></div></div></section>
+
+<section class="s"><h2>Analytics and A4 reports</h2><div class="g" style="grid-template-columns:2fr 1fr">
+<div class="c"><h3>Gas timeline (sample data)</h3><svg viewBox="0 0 600 260" width="100%"><path d="M0 70H600" stroke="#d64c44" stroke-width="3" stroke-dasharray="10 8"/><text x="0" y="60">Alarm limit</text><path class="line" d="M0 220C80 210 110 230 180 205S270 200 320 150 380 40 420 110 500 215 600 210" fill="none" stroke="#523b56" stroke-width="5"/></svg></div>
+<div class="c teal" style="text-align:center"><svg viewBox="0 0 120 120" width="190"><circle cx="60" cy="60" r="48" fill="none" stroke="#d64c44" stroke-width="16"/><circle cx="60" cy="60" r="48" fill="none" stroke="#2d7d53" stroke-width="16" pathLength="100" stroke-dasharray="98 2" transform="rotate(-90 60 60)"/><text x="60" y="65" text-anchor="middle">98% Safe</text></svg><h3>Safety breakdown (sample)</h3><p>Daily, weekly and monthly reports, ready to print on A4.</p></div></div></section>
+
+<section class="s hero"><div class="orb"></div><h1>Thank you</h1><div class="pills"><span class="pill">Acts locally</span><span class="pill">Alerts your phone</span><span class="pill">Syncs every screen</span><span class="pill">Guides you to safety</span></div><h3>Ready for Live Hardware Demo & Q&A</h3></section>
+</main>
+<nav id="dock"><button onclick="go(i-1)">Prev</button><div id="dots"></div><span id="num"></span><button onclick="go(i+1)">Next</button><button onclick="grid()">Overview Grid</button><button onclick="full()">Fullscreen</button></nav>
+<script>
+const $=id=>document.getElementById(id),S=[...document.querySelectorAll('.s')],B=document.body;
+let i=0,last=0,x0=null;
+S.forEach((s,k)=>{const d=document.createElement('button');d.ariaLabel='Slide '+(k+1);d.onclick=()=>go(k);$('dots').append(d);s.addEventListener('click',()=>{if(B.classList.contains('grid'))go(k)})});
+function go(n){
+ B.classList.remove('grid');fit();i=Math.max(0,Math.min(S.length-1,n));
+ S.forEach((s,k)=>s.classList.toggle('on',k===i));
+ [...$('dots').children].forEach((d,k)=>d.classList.toggle('sel',k===i));
+ $('num').textContent=String(i+1).padStart(2,'0')+' / '+S.length;
+ $('bar').style.width=(i+1)/S.length*100+'%';
+ S[i].querySelectorAll('[data-n]').forEach(e=>{const v=+e.dataset.n,t0=performance.now();(function f(t){const p=Math.max(0,Math.min(1,(t-t0)/1200));e.textContent=(v*p).toFixed(v%1?1:0);if(p<1)requestAnimationFrame(f)})(t0)});
+}
+function fit(){$('stage').style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1280,innerHeight/720)+')'}
+function grid(){B.classList.toggle('grid')}
+function full(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}
+function sim(a){
+ $('demo').classList.toggle('alarm',!!a);$('bg').classList.toggle('sel',!!a);$('bn').classList.toggle('sel',!a);
+ (a?['Gas: LEAK','Fan: ON','Shutter: 90°','Buzzer: ON']:['Gas: Normal','Fan: OFF','Shutter: 0°','Buzzer: OFF']).forEach((t,k)=>$('t'+k).textContent=t);
+}
+function ai(btn,c){[...btn.parentNode.children].forEach(b=>b.classList.toggle('sel',b===btn));$('ai').style.setProperty('--glow',c)}
+addEventListener('keydown',e=>{
+ if(e.key===' '&&e.target.tagName==='BUTTON')return;
+ if(['ArrowRight',' ','PageDown'].includes(e.key)){e.preventDefault();go(i+1)}
+ else if(['ArrowLeft','PageUp'].includes(e.key))go(i-1);
+ else if(e.key==='g')grid();else if(e.key==='f')full();else if(e.key==='Escape')go(i);
+});
+addEventListener('wheel',e=>{if(B.classList.contains('grid')||Date.now()-last<700||Math.abs(e.deltaY)<20)return;last=Date.now();go(i+Math.sign(e.deltaY))},{passive:true});
+addEventListener('touchstart',e=>x0=e.touches[0].clientX);
+addEventListener('touchend',e=>{const d=e.changedTouches[0].clientX-x0;if(!B.classList.contains('grid')&&Math.abs(d)>60)go(i-Math.sign(d))});
+addEventListener('resize',fit);
+addEventListener("click",e=>{const b=e.target.closest("button");if(b&&e.detail)b.blur()});
+sim(0);go(0);
+</script></body></html>
