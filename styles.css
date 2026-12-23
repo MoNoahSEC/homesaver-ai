@@ -2470,8 +2470,8 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
 .hs-notify-orb {
   width: 42px;
   height: 36px;
-  border-radius: 46% 54% 52% 48% / 54% 46% 54% 46%;
-  background: radial-gradient(circle at 32% 28%, #ffb48f 0%, #f08a5d 56%, #dc6a3b 100%);
+  border-radius: 42% 58% 54% 46% / 58% 46% 54% 42%;
+  background: #f08a5d;
   box-shadow: 0 0 0 6px rgba(255, 86, 74, 0.28), 0 8px 18px rgba(0, 0, 0, 0.32);
   display: grid;
   place-items: center;
