@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_ai_chat_short">Ask AI</string>
+    <string name="sc_ai_chat_long">Ask HomeSaver AI</string>
+    <string name="sc_scenes_short">Scenes</string>
+    <string name="sc_scenes_long">Smart Scenes</string>
+    <string name="sc_controls_short">Controls</string>
+    <string name="sc_controls_long">Quick Controls</string>
+    <string name="sc_timer_short">Timer</string>
+    <string name="sc_timer_long">Smart Timer</string>
+</resources>

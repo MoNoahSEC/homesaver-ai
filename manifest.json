@@ -23,5 +23,49 @@
       "type": "image/png",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ask HomeSaver AI",
+      "short_name": "Ask AI",
+      "description": "Open AI assistant chat instantly",
+      "url": "/?ai=chat",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    },
+    {
+      "name": "Ventilate Home",
+      "short_name": "Ventilate",
+      "description": "Turn on exhaust fan and open window",
+      "url": "/?scene=vent",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    },
+    {
+      "name": "Smart Scenes",
+      "short_name": "Scenes",
+      "description": "Open one-tap lifestyle presets",
+      "url": "/?miniapp=scenes",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    },
+    {
+      "name": "Window Dial",
+      "short_name": "Window",
+      "description": "Set exact 0-180 degree servo angle",
+      "url": "/?miniapp=servo",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    },
+    {
+      "name": "Smart Timer",
+      "short_name": "Timer",
+      "description": "Countdown timer with automation",
+      "url": "/?miniapp=timer",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    },
+    {
+      "name": "Safety Coach",
+      "short_name": "Learn",
+      "description": "Safety lessons, quiz and hotlines",
+      "url": "/?miniapp=learn",
+      "icons": [{ "src": "/icon-192.png?v=8", "sizes": "192x192" }]
+    }
   ]
 }

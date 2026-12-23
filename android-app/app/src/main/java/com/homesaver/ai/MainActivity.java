@@ -51,8 +51,24 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        String appUrl = "https" + "://" + HomeSaverAlertService.SERVER_HOST + "/?source=android_apk";
+        String shortcutPath = getIntent() != null ? getIntent().getStringExtra("shortcut_path") : null;
+        String appUrl = "https" + "://" + HomeSaverAlertService.SERVER_HOST
+            + (shortcutPath != null && shortcutPath.startsWith("/") ? shortcutPath : "/?source=android_apk");
         webView.loadUrl(appUrl);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String shortcutPath = intent != null ? intent.getStringExtra("shortcut_path") : null;
+        if (shortcutPath != null && shortcutPath.startsWith("/") && webView != null) {
+            String escaped = shortcutPath.replace("'", "");
+            webView.evaluateJavascript(
+                "if (typeof window.__homesaverOpenShortcut === 'function') { window.__homesaverOpenShortcut('" + escaped + "'); }",
+                null
+            );
+        }
     }
 
     @Override

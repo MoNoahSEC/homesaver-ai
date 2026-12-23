@@ -9,10 +9,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="HomeSaver" />
   <title>HomeSaver AI — Smart Gas &amp; High-Temp Monitor</title>
-  <link rel="manifest" href="manifest.json?v=9" />
+  <link rel="manifest" href="manifest.json?v=10" />
   <link rel="apple-touch-icon" href="icon-192.png?v=8" />
   <link rel="icon" type="image/png" href="icon-192.png?v=8" />
-  <link rel="stylesheet" href="styles.css?v=39" />
+  <link rel="stylesheet" href="styles.css?v=40" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
@@ -211,15 +211,36 @@
                 <span class="section-hint" id="heroQuickHint">ESP32 Offline • Tap any card to control</span>
               </div>
 
-              <!-- 1-Thumb Quick Scenes Ribbon (Flagship Mobile & Desktop Control Strip) -->
+              <!-- 1-Thumb Quick Scenes Ribbon (Zero Emojis · Crisp SVG Icons) -->
               <div class="quick-scenes-ribbon" role="toolbar" aria-label="Quick Smart Scenes">
-                <button type="button" class="qs-pill" data-quick-scene="FAN:ON,WINDOW:OPEN" data-toast="Max Vent active ✓"><span>🌬️</span><span>Ventilate</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="THRESH:1100,FAN:AUTO,WINDOW:AUTO" data-toast="Sleep Guard (1100) ✓"><span>🌙</span><span>Sleep</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="THRESH:1650,FAN:AUTO" data-toast="Cooking Mode (1650) ✓"><span>🍳</span><span>Cooking</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="THRESH:1250,FAN:AUTO,WINDOW:AUTO" data-toast="Away Shield (1250) ✓"><span>🧳</span><span>Away</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="THRESH:1500,FAN:AUTO,WINDOW:AUTO" data-toast="All AUTO ✓"><span>✨</span><span>Auto</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="BUZZER:MUTE" data-toast="Buzzer muted 30s ✓"><span>🔇</span><span>Mute</span></button>
-                <button type="button" class="qs-pill" data-quick-scene="HARDWARE_TEST" data-toast="Running Self Test ✓"><span>🧪</span><span>Test</span></button>
+                <button type="button" class="qs-pill" data-quick-scene="FAN:ON,WINDOW:OPEN" data-toast="Max Vent active">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/><path d="M17.7 7.7A2.5 2.5 0 1 1 19.5 12H2"/></svg>
+                  <span>Ventilate</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1100,FAN:AUTO,WINDOW:AUTO" data-toast="Sleep Guard (1100)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+                  <span>Sleep</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1650,FAN:AUTO" data-toast="Cooking Mode (1650)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c1 4 5 6 5 11a5 5 0 1 1-10 0c0-2.4 1.2-4.2 2.4-5.5C9.5 9.2 10.5 10 11 10c1-2.2 1-5 1-8z"/></svg>
+                  <span>Cooking</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1250,FAN:AUTO,WINDOW:AUTO" data-toast="Away Shield (1250)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8.2-8 9-4.5-.8-8-4-8-9V6l8-3z"/></svg>
+                  <span>Away</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="THRESH:1500,FAN:AUTO,WINDOW:AUTO" data-toast="All AUTO">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg>
+                  <span>Auto</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="BUZZER:MUTE" data-toast="Buzzer muted 30s">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                  <span>Mute</span>
+                </button>
+                <button type="button" class="qs-pill" data-quick-scene="HARDWARE_TEST" data-toast="Running Self Test">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5"/></svg>
+                  <span>Test</span>
+                </button>
               </div>
 
               <div class="bento-grid">
@@ -442,7 +463,7 @@
               <button type="submit">SEND</button>
             </form>
 
-            <!-- COHESIVE PASTEL MINI-APPS HUB (8 Real Interactive Widgets) -->
+            <!-- COHESIVE PASTEL MINI-APPS HUB (10 Real Interactive Widgets · Zero Emojis) -->
             <div class="miniapps-section">
               <div class="section-row" style="margin-bottom:8px">
                 <h2 class="section-title" style="font-size:16px">Smart Mini-Apps</h2>
@@ -450,45 +471,76 @@
               </div>
               <div class="miniapps-grid">
                 <button type="button" class="ma-tile ma-tint-peach" data-miniapp="scenes">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">🎭</span><span class="ma-tile-badge">8 modes</span></div>
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a64b21" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg></span><span class="ma-tile-badge">8 modes</span></div>
                   <div class="ma-tile-title">Smart Scenes</div>
                   <div class="ma-tile-sub">One-tap lifestyles</div>
                 </button>
+                <button type="button" class="ma-tile ma-tint-teal" data-miniapp="controls">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#18685a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2.2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="15" cy="17" r="2.2"/></svg></span><span class="ma-tile-badge">ESP32</span></div>
+                  <div class="ma-tile-title">Quick Controls</div>
+                  <div class="ma-tile-sub">Full device console</div>
+                </button>
                 <button type="button" class="ma-tile ma-tint-lavender" data-miniapp="servo">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">🪟</span><span class="ma-tile-badge" id="maBadgeServo">90°</span></div>
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5b4875" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="4" y1="12" x2="20" y2="12"/></svg></span><span class="ma-tile-badge" id="maBadgeServo">90°</span></div>
                   <div class="ma-tile-title">Window Dial</div>
                   <div class="ma-tile-sub">Exact 0–180° servo</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-teal" data-miniapp="timer">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">⏰</span><span class="ma-tile-badge" id="maBadgeTimer">Countdown</span></div>
+                <button type="button" class="ma-tile ma-tint-blue" data-miniapp="timer">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2c527a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg></span><span class="ma-tile-badge" id="maBadgeTimer">Countdown</span></div>
                   <div class="ma-tile-title">Smart Timer</div>
                   <div class="ma-tile-sub">Auto-run actions</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-blue" data-miniapp="calc">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">🧮</span><span class="ma-tile-badge">Fast</span></div>
+                <button type="button" class="ma-tile ma-tint-sand" data-miniapp="calc">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#785633" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="3"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="12" x2="10" y2="12"/><line x1="14" y1="12" x2="16" y2="12"/><line x1="8" y1="16.5" x2="10" y2="16.5"/><line x1="14" y1="16.5" x2="16" y2="16.5"/></svg></span><span class="ma-tile-badge">Fast</span></div>
                   <div class="ma-tile-title">Calculator</div>
                   <div class="ma-tile-sub">Quick math &amp; %</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-sand" data-miniapp="unit">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">⇄</span><span class="ma-tile-badge">5 types</span></div>
+                <button type="button" class="ma-tile ma-tint-olive" data-miniapp="unit">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#425d3b" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15l-3.5-3.5"/><path d="M20 16H5l3.5 3.5"/></svg></span><span class="ma-tile-badge">5 types</span></div>
                   <div class="ma-tile-title">Converters</div>
-                  <div class="ma-tile-sub">°C/°F · Gas · Units</div>
+                  <div class="ma-tile-sub">Temp, Gas &amp; Units</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-olive" data-miniapp="checklist">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">✅</span><span class="ma-tile-badge" id="maBadgeChecklist">0/6</span></div>
+                <button type="button" class="ma-tile ma-tint-gold" data-miniapp="checklist">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6d5d24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg></span><span class="ma-tile-badge" id="maBadgeChecklist">0/6</span></div>
                   <div class="ma-tile-title">Safety List</div>
                   <div class="ma-tile-sub">Daily habit checks</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-gold" data-miniapp="notes">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">📝</span><span class="ma-tile-badge" id="maBadgeNotes">1 note</span></div>
+                <button type="button" class="ma-tile ma-tint-rose" data-miniapp="notes">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#803d4d" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><polyline points="14 3 14 8 19 8"/><line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="13" y2="17"/></svg></span><span class="ma-tile-badge" id="maBadgeNotes">1 note</span></div>
                   <div class="ma-tile-title">Quick Notes</div>
                   <div class="ma-tile-sub">Saved reminders</div>
                 </button>
-                <button type="button" class="ma-tile ma-tint-rose" data-miniapp="breathe">
-                  <div class="ma-tile-top"><span class="ma-tile-ico">🫧</span><span class="ma-tile-badge">4-7-8</span></div>
+                <button type="button" class="ma-tile ma-tint-peach" data-miniapp="breathe">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a64b21" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg></span><span class="ma-tile-badge">4-7-8</span></div>
                   <div class="ma-tile-title">Calm Breath</div>
                   <div class="ma-tile-sub">Guided orb coach</div>
                 </button>
+                <button type="button" class="ma-tile ma-tint-olive" data-miniapp="learn">
+                  <div class="ma-tile-top"><span class="ma-tile-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3c5e42" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 1 2.5 0z"/></svg></span><span class="ma-tile-badge">Quiz</span></div>
+                  <div class="ma-tile-title">Safety Coach</div>
+                  <div class="ma-tile-sub">Tips &amp; hotlines</div>
+                </button>
+              </div>
+            </div>
+
+            <!-- DAILY REAL-WORLD SAFETY TIP & LEARNING CARD -->
+            <div class="daily-tip-card" id="dailyTipCard">
+              <div class="dt-head">
+                <div class="dt-left">
+                  <span class="dt-ico" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg>
+                  </span>
+                  <span class="dt-badge" id="dailyTipTag">SAFETY</span>
+                </div>
+                <button type="button" class="dt-next-btn" id="dailyTipNextBtn" title="Next tip" aria-label="Next tip">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><polyline points="21 3 21 8 16 8"/></svg>
+                </button>
+              </div>
+              <div class="dt-title" id="dailyTipTitle">What to do immediately if you smell gas</div>
+              <div class="dt-body" id="dailyTipBody">Close the main valve, open windows, never flip light switches, and step outside.</div>
+              <div class="dt-actions">
+                <button type="button" class="pill-btn plum" id="dailyTipLearnBtn" style="min-height:32px;padding:5px 13px;font-size:11.5px">Open Safety Coach</button>
+                <button type="button" class="pill-btn" id="dailyTipAskBtn" style="min-height:32px;padding:5px 13px;font-size:11.5px">Ask AI More</button>
               </div>
             </div>
 
@@ -1318,14 +1370,14 @@
           <div id="chatModePanel">
             <div class="chat-box" id="chatBox"></div>
             <div class="ai-quick-chips">
-              <button class="ai-chip" type="button" data-prompt="طمني على البيت">🏠 Check Home</button>
-              <button class="ai-chip" type="button" data-prompt="هوي البيت">🌬️ Ventilate</button>
-              <button class="ai-chip" type="button" data-prompt="درجة الحرارة في البيت جوه كام؟">🌡️ Room Temp</button>
-              <button class="ai-chip" type="button" data-prompt="ألبس إيه النهاردة؟">☀️ Weather</button>
-              <button class="ai-chip" type="button" data-prompt="تقرير النهاردة بالرسم البياني">📊 Report</button>
-              <button class="ai-chip" type="button" data-prompt="اختبار كامل للأجهزة">🧪 Self Test</button>
-              <button class="ai-chip" type="button" data-prompt="اسكت البزر">🔇 Mute</button>
-              <button class="ai-chip" type="button" data-prompt="ايه الأوامر المتاحة؟">✨ Commands</button>
+              <button class="ai-chip" type="button" data-prompt="طمني على البيت">Check Home</button>
+              <button class="ai-chip" type="button" data-prompt="هوي البيت">Ventilate</button>
+              <button class="ai-chip" type="button" data-prompt="درجة الحرارة في البيت جوه كام؟">Room Temp</button>
+              <button class="ai-chip" type="button" data-prompt="ألبس إيه النهاردة؟">Weather</button>
+              <button class="ai-chip" type="button" data-prompt="تقرير النهاردة بالرسم البياني">Report</button>
+              <button class="ai-chip" type="button" data-prompt="افتح التحكم الكامل">Controls</button>
+              <button class="ai-chip" type="button" data-prompt="اعطيني نصيحة أمان">Safety Tip</button>
+              <button class="ai-chip" type="button" data-prompt="ايه الأوامر المتاحة؟">Commands</button>
             </div>
             <form class="command-bar" id="chatForm">
               <input type="text" id="chatInput" dir="auto" placeholder="اكتب أي أمر أو سؤال... / Ask anything..." autocomplete="off" />
@@ -1508,7 +1560,7 @@
 
   <script src="js/metrics.js?v=34"></script>
   <script src="js/auth.js?v=34"></script>
-  <script src="app.js?v=35"></script>
-  <script src="js/miniapps.js?v=1"></script>
+  <script src="app.js?v=36"></script>
+  <script src="js/miniapps.js?v=2"></script>
 </body>
 </html>

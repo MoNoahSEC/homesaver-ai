@@ -2424,6 +2424,7 @@ function humanizeActionLabel(act, serverLabels, isAr) {
     "UI:APP_SCENES": "الأوضاع الذكية", "UI:APP_SERVO": "الشباك الدقيق", "UI:APP_TIMER": "المؤقت الذكي",
     "UI:APP_CALC": "الآلة الحاسبة", "UI:APP_UNIT": "محول الوحدات", "UI:APP_CHECKLIST": "قائمة الأمان",
     "UI:APP_NOTES": "الملاحظات", "UI:APP_BREATHE": "تمرين التنفس",
+    "UI:APP_CONTROLS": "التحكم الكامل", "UI:APP_LEARN": "التعلّم والنصايح",
   };
   const enMap = {
     "FAN:ON": "Fan ON", "FAN:OFF": "Fan OFF", "FAN:AUTO": "Fan AUTO", "TEST_FAN": "Test fan",
@@ -2439,6 +2440,7 @@ function humanizeActionLabel(act, serverLabels, isAr) {
     "UI:APP_SCENES": "Smart Scenes", "UI:APP_SERVO": "Window Dial", "UI:APP_TIMER": "Smart Timer",
     "UI:APP_CALC": "Calculator", "UI:APP_UNIT": "Unit Converter", "UI:APP_CHECKLIST": "Safety List",
     "UI:APP_NOTES": "Quick Notes", "UI:APP_BREATHE": "Calm Breath",
+    "UI:APP_CONTROLS": "Quick Controls", "UI:APP_LEARN": "Safety Coach",
   };
   return (isAr ? arMap[a] : enMap[a]) || a;
 }
@@ -2455,24 +2457,28 @@ function renderActiveChat() {
     const welcome = document.createElement("div");
     welcome.className = "ai-welcome-card";
     welcome.dir = isDefaultAr ? "rtl" : "ltr";
+    const icHome = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>';
+    const icWind = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/><path d="M17.7 7.7A2.5 2.5 0 1 1 19.5 12H2"/></svg>';
+    const icTemp = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>';
+    const icChart = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>';
     const starters = isDefaultAr
       ? [
-          ["🏠", "طمني على البيت", "طمني على البيت دلوقتي"],
-          ["🌬️", "هوي البيت كله", "هوي البيت"],
-          ["🌡️", "حرارة البيت والطقس", "قارن بين حرارة البيت جوه والطقس برا"],
-          ["📊", "تقرير اليوم بالرسم", "تقرير النهاردة بالرسم البياني"],
+          [icHome, "طمني على البيت", "طمني على البيت دلوقتي"],
+          [icWind, "هوي البيت كله", "هوي البيت"],
+          [icTemp, "حرارة البيت والطقس", "قارن بين حرارة البيت جوه والطقس برا"],
+          [icChart, "تقرير اليوم بالرسم", "تقرير النهاردة بالرسم البياني"],
         ]
       : [
-          ["🏠", "Check home safety", "How is my home safety right now?"],
-          ["🌬️", "Ventilate house", "Ventilate the house"],
-          ["🌡️", "Indoor vs outdoor", "Compare indoor room temp and outside weather"],
-          ["📊", "Today's report", "Show me today's report with chart"],
+          [icHome, "Check home safety", "How is my home safety right now?"],
+          [icWind, "Ventilate house", "Ventilate the house"],
+          [icTemp, "Indoor vs outdoor", "Compare indoor room temp and outside weather"],
+          [icChart, "Today's report", "Show me today's report with chart"],
         ];
     welcome.innerHTML = `
-      <div class="ai-welcome-title">${isDefaultAr ? `أهلاً ${escapeHtml(getUserName())}! أنا جاهز أساعدك ✨` : `Hi ${escapeHtml(getUserName())}! Ready when you are ✨`}</div>
-      <div class="ai-welcome-sub">${isDefaultAr ? "ابعتلي أي أمر بالعامية أو الفرانكو أو الإنجليزي — أو اسألني في أي حاجة!" : "Send any command, ask about your home or weather, run math/conversions, or chat naturally!"}</div>
+      <div class="ai-welcome-title">${isDefaultAr ? `أهلاً ${escapeHtml(getUserName())}! أنا جاهز أساعدك` : `Hi ${escapeHtml(getUserName())}! Ready when you are`}</div>
+      <div class="ai-welcome-sub">${isDefaultAr ? "ابعتلي أي أمر بالعامية أو الفرانكو أو الإنجليزي — أو اطلب نصيحة أو معلومة في أي موضوع." : "Send any command, ask about your home or weather, run math/conversions, or ask for practical advice."}</div>
       <div class="ai-starter-grid">
-        ${starters.map(([ic, lbl, prompt]) => `<button type="button" class="ai-starter-btn" data-prompt="${escapeHtml(prompt)}"><span>${ic}</span><span>${escapeHtml(lbl)}</span></button>`).join("")}
+        ${starters.map(([ic, lbl, prompt]) => `<button type="button" class="ai-starter-btn" data-prompt="${escapeHtml(prompt)}"><span class="hs-inline-ic">${ic}</span><span>${escapeHtml(lbl)}</span></button>`).join("")}
       </div>
     `;
     welcome.querySelectorAll(".ai-starter-btn").forEach((btn) => {
@@ -2490,7 +2496,7 @@ function renderActiveChat() {
     div.dir = isAr ? "rtl" : "ltr";
     div.className = "msg " + (m.role === "user" ? "user" : "ai");
     if (m.role === "assistant") {
-      const modeLabel = m.mode === "cloud" ? "✦ Cloud" : (m.mode === "fast-cmd" ? "⚡ Fast" : (m.mode === "local-llm" ? "Local AI" : "Smart"));
+      const modeLabel = m.mode === "cloud" ? "Cloud" : (m.mode === "fast-cmd" ? "Fast" : (m.mode === "local-llm" ? "Local AI" : "Smart"));
       const modeCls = m.mode === "cloud" ? "cloud" : (m.mode === "fast-cmd" ? "fast" : "");
       const latTxt = typeof m.latencyMs === "number" && m.latencyMs >= 0 ? ` · ${m.latencyMs}ms` : "";
       const hwActs = (m.actions || []).filter((a) => a !== "SHOW_CHART" && !a.startsWith("UI:HELP") && !a.startsWith("UI:REPORT") && a !== "UI:DIAGNOSTICS");
@@ -3034,10 +3040,13 @@ function setCallPhase(phase, statusText) {
 function clearCallTimers() {
   if (callState.restartTimer) { clearTimeout(callState.restartTimer); callState.restartTimer = null; }
   if (callState.ttsWatchdog) { clearTimeout(callState.ttsWatchdog); callState.ttsWatchdog = null; }
+  if (callState.thinkingWatchdog) { clearTimeout(callState.thinkingWatchdog); callState.thinkingWatchdog = null; }
 }
 
 function stopRecognitionSafe() {
+  callState.recGen = (callState.recGen || 0) + 1;
   if (callState.recognition) {
+    try { callState.recognition.onstart = null; } catch (_) {}
     try { callState.recognition.onresult = null; } catch (_) {}
     try { callState.recognition.onerror = null; } catch (_) {}
     try { callState.recognition.onend = null; } catch (_) {}
@@ -3048,6 +3057,10 @@ function stopRecognitionSafe() {
 
 function stopSpeechSafe() {
   callState.speakGen += 1;
+  if (callState.ttsAbortCtrl) {
+    try { callState.ttsAbortCtrl.abort(); } catch (_) {}
+    callState.ttsAbortCtrl = null;
+  }
   clearTimeout(callState.ttsWatchdog);
   callState.ttsWatchdog = null;
   callState.ttsAnalyser = null;
@@ -3214,12 +3227,18 @@ async function speakHuman(text, onDone) {
   };
 
   const isAr = /[\u0600-\u06FF]/.test(text);
+  const ttsCtrl = new AbortController();
+  callState.ttsAbortCtrl = ttsCtrl;
+  const ttsFetchTimer = setTimeout(() => { try { ttsCtrl.abort(); } catch (_) {} }, 4500);
   try {
     const res = await apiFetch("/api/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, lang: isAr ? "ar-EG" : "en-US" }),
+      signal: ttsCtrl.signal,
     });
+    clearTimeout(ttsFetchTimer);
+    if (callState.ttsAbortCtrl === ttsCtrl) callState.ttsAbortCtrl = null;
     if (gen !== callState.speakGen) return;
     if (res.ok) {
       const blob = await res.blob();
@@ -3253,18 +3272,25 @@ async function speakHuman(text, onDone) {
       }
       audio.onended = doneOnce;
       audio.onerror = () => speakWithBrowserFallback(text, gen, doneOnce);
-      callState.ttsWatchdog = setTimeout(doneOnce, Math.max(6000, Math.min(36000, text.length * 100 + 4000)));
+      callState.ttsWatchdog = setTimeout(doneOnce, Math.max(4500, Math.min(26000, text.length * 85 + 3000)));
       callState.speakStartedAt = performance.now();
-      await audio.play();
+      await Promise.race([
+        audio.play(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("play_timeout")), 3500)),
+      ]);
       return;
     }
-  } catch (_) {}
+  } catch (_) {
+    clearTimeout(ttsFetchTimer);
+    if (callState.ttsAbortCtrl === ttsCtrl) callState.ttsAbortCtrl = null;
+  }
 
   speakWithBrowserFallback(text, gen, doneOnce);
 }
 
 function startListeningCycle() {
-  if (!callState.active || callState.phase === "SPEAKING" || callState.phase === "THINKING") return;
+  if (!callState.active) return;
+  if (callState.phase === "SPEAKING" || callState.phase === "THINKING") return;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     setCallPhase("IDLE", "Voice mic requires Chrome or Edge");
@@ -3273,8 +3299,9 @@ function startListeningCycle() {
   }
 
   stopRecognitionSafe();
+  const rGen = ++callState.recGen;
   const rec = new SR();
-  rec.lang = callState.lang;
+  rec.lang = callState.lang || "ar-EG";
   rec.continuous = false;
   rec.interimResults = true;
   rec.maxAlternatives = 1;
@@ -3289,17 +3316,19 @@ function startListeningCycle() {
   const resetIdleAutoClose = () => {
     if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
     callState.idleCloseTimer = setTimeout(() => {
-      if (!callState.active || callState.phase !== "LISTENING") return;
+      if (rGen !== callState.recGen || !callState.active || callState.phase !== "LISTENING") return;
       setVoicePillText(callState.lang.startsWith("ar") ? "تم الإغلاق تلقائياً" : "Closing voice bar...");
       setTimeout(() => { if (callState.pillOpen && callState.phase === "LISTENING") closeVoicePill(); }, 450);
-    }, 7500);
+    }, 9000);
   };
 
   rec.onstart = () => {
+    if (rGen !== callState.recGen) return;
     setCallPhase("LISTENING", "Listening...");
     resetIdleAutoClose();
   };
   rec.onresult = (ev) => {
+    if (rGen !== callState.recGen) return;
     let interim = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       if (ev.results[i].isFinal) finalTranscript += ev.results[i][0].transcript;
@@ -3313,16 +3342,18 @@ function startListeningCycle() {
       callState.speechPulse = 0.65;
       if ($("callTranscript")) $("callTranscript").textContent = `You: ${preview}`;
       setVoicePillText(preview);
-      // Snappy mobile silence commit: finalize 0.75s after user pauses speaking
+      // Snappy silence commit: finalize 0.85s after user pauses speaking
       clearSilence();
-      if (IS_MOBILE_DEVICE) {
-        silenceCommitTimer = setTimeout(() => { try { rec.stop(); } catch (_) {} }, 750);
-      }
+      silenceCommitTimer = setTimeout(() => {
+        if (rGen === callState.recGen) {
+          try { rec.stop(); } catch (_) {}
+        }
+      }, IS_MOBILE_DEVICE ? 800 : 1200);
     }
   };
   rec.onerror = (ev) => {
     clearSilence();
-    if (!callState.active) return;
+    if (rGen !== callState.recGen || !callState.active) return;
     if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
       setCallPhase("IDLE", "Microphone blocked");
       setVoicePillText("Allow microphone permission in browser to talk.");
@@ -3333,14 +3364,14 @@ function startListeningCycle() {
         closeVoicePill();
         return;
       }
-      callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 450);
-    } else if (ev.error === "aborted" || ev.error === "network") {
-      callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 450);
+      callState.restartTimer = setTimeout(() => { if (rGen === callState.recGen && callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 420);
+    } else if (ev.error === "aborted" || ev.error === "network" || ev.error === "audio-capture") {
+      callState.restartTimer = setTimeout(() => { if (rGen === callState.recGen && callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 550);
     }
   };
   rec.onend = async () => {
     clearSilence();
-    if (!callState.active || handled) return;
+    if (rGen !== callState.recGen || !callState.active || handled) return;
     const spoken = (finalTranscript || latestInterim).trim();
     if (spoken) {
       handled = true;
@@ -3354,10 +3385,14 @@ function startListeningCycle() {
         closeVoicePill();
         return;
       }
-      callState.restartTimer = setTimeout(() => { if (callState.active) startListeningCycle(); }, 360);
+      callState.restartTimer = setTimeout(() => { if (rGen === callState.recGen && callState.active) startListeningCycle(); }, 360);
     }
   };
-  try { rec.start(); } catch (_) {}
+  try {
+    rec.start();
+  } catch (_) {
+    callState.restartTimer = setTimeout(() => { if (callState.active && callState.phase === "LISTENING") startListeningCycle(); }, 600);
+  }
 }
 
 function applyVoiceFocus(focusKey, userText) {
@@ -3448,11 +3483,37 @@ function applyVoiceFocus(focusKey, userText) {
 async function handleVoiceTurn(spokenText) {
   stopRecognitionSafe();
   if (callState.idleCloseTimer) { clearTimeout(callState.idleCloseTimer); callState.idleCloseTimer = null; }
+  clearTimeout(callState.thinkingWatchdog);
   setCallPhase("THINKING", "Thinking...");
   if ($("callTranscript")) $("callTranscript").textContent = `You: ${spokenText}`;
   setVoicePillText(spokenText);
-  const res = await queryCopilot(spokenText, true);
-  if (!res) { if (callState.active) startListeningCycle(); return; }
+
+  // Hard 15s watchdog so voice NEVER gets permanently stuck on THINKING!
+  const turnGen = (callState.turnGen = (callState.turnGen || 0) + 1);
+  callState.thinkingWatchdog = setTimeout(() => {
+    if (turnGen !== callState.turnGen || !callState.active || callState.phase !== "THINKING") return;
+    setCallPhase("LISTENING", "Listening...");
+    setVoicePillText(callState.lang.startsWith("ar") ? "تأخر الرد — اسأل تاني" : "Timed out — try again");
+    startListeningCycle();
+  }, 15000);
+
+  let res = null;
+  try {
+    res = await queryCopilot(spokenText, true);
+  } catch (_) {
+    res = null;
+  } finally {
+    clearTimeout(callState.thinkingWatchdog);
+    callState.thinkingWatchdog = null;
+  }
+  if (turnGen !== callState.turnGen) return;
+  if (!res || !res.reply) {
+    if (callState.active) {
+      setCallPhase("LISTENING", "Listening...");
+      startListeningCycle();
+    }
+    return;
+  }
   vibrateSoft(12);
   if ($("callTranscript")) $("callTranscript").textContent = `HomeSaver AI: ${res.reply}`;
   setVoicePillText(res.reply);
@@ -5128,4 +5189,34 @@ function initHeroAiTicker() {
   });
 }
 
-document.addEventListener("DOMContentLoaded", init);
+function handleLaunchShortcuts(rawUrl) {
+  try {
+    const u = rawUrl ? new URL(rawUrl, location.origin) : new URL(location.href);
+    const view = u.searchParams.get("view");
+    const miniapp = u.searchParams.get("miniapp");
+    const ai = u.searchParams.get("ai");
+    const scene = u.searchParams.get("scene");
+    if (view) switchView(view);
+    if (ai === "chat") openAiWindow("chat");
+    else if (ai === "voice") openVoicePill();
+    if (scene === "vent") {
+      sendCommand("FAN:ON");
+      setTimeout(() => sendCommand("WINDOW:OPEN"), 140);
+    } else if (scene === "mute") {
+      sendCommand("BUZZER:MUTE");
+    } else if (scene === "sleep") {
+      sendCommand("THRESH:1100");
+      setTimeout(() => sendCommand("FAN:AUTO"), 140);
+      setTimeout(() => sendCommand("WINDOW:AUTO"), 280);
+    }
+    if (miniapp && window.HomeSaverMiniApps) {
+      setTimeout(() => window.HomeSaverMiniApps.open(miniapp), 160);
+    }
+  } catch (_) {}
+}
+window.__homesaverOpenShortcut = handleLaunchShortcuts;
+
+document.addEventListener("DOMContentLoaded", () => {
+  init();
+  setTimeout(() => handleLaunchShortcuts(), 240);
+});

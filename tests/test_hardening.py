@@ -858,7 +858,14 @@ class HomeSaverHardeningTests(unittest.TestCase):
         self.assertIn("UI:APP_CHECKLIST", server.infer_actions_from_text("افتح قائمة الأمان"))
         self.assertIn("UI:APP_NOTES", server.infer_actions_from_text("افتح الملاحظات"))
         self.assertIn("UI:APP_BREATHE", server.infer_actions_from_text("تمرين تنفس"))
+        self.assertIn("UI:APP_CONTROLS", server.infer_actions_from_text("افتح التحكم الكامل"))
+        self.assertIn("UI:APP_LEARN", server.infer_actions_from_text("اعطيني نصيحة"))
         self.assertIn("UI:APP_CALC", server.infer_actions_from_text("7asba"))
+
+        # Verify /api/system/diagnostics exposes live telemetry snapshot for Android Home-Screen Widget
+        st_diag, raw_diag = self._req("GET", "/api/system/diagnostics", auth=True)
+        self.assertEqual(st_diag, 200)
+        self.assertIn("telemetry", json.loads(raw_diag)["safety"])
 
         # 3) _mark_gemini_model_bad applies 6h cooldown on 404 and 60s cooldown on 503
         server._GEMINI_DISCOVERED_MODELS["bad_until"].clear()

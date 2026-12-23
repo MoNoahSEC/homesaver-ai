@@ -391,6 +391,14 @@ VOCAB = {
         "breathe", "breathing", "calm", "relax", "meditate", "meditation", "box breathing", "stress relief", "inhale", "exhale",
         "تنفس", "التنفس", "تمرين تنفس", "تمارين تنفس", "هدوء", "استرخاء", "اهدي", "روق", "روق اعصابك", "تامل", "شهيق", "زفير",
     ],
+    "app_controls": [
+        "quick controls", "full controls", "control panel", "device panel", "all controls", "remote control", "hardware panel",
+        "التحكم السريع", "التحكم الكامل", "كل التحكمات", "ريموت", "الريموت", "لوحه الاجهزه", "وحده التحكم", "تحكم الاجهزه", "كنترول",
+    ],
+    "app_learn": [
+        "safety coach", "learn", "lessons", "tips", "daily tip", "safety guide", "emergency numbers", "quiz", "teach me", "advice hub",
+        "التعلم", "تعلم", "علمني", "اتعلم", "نصايح", "النصايح", "نصيحه", "دروس", "ارقام الطواري", "رقم الغاز", "رقم الاسعاف", "اختبر معلوماتي", "معلومات", "توعيه",
+    ],
 }
 
 

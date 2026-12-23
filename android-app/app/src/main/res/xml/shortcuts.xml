@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="sc_ai_chat"
+        android:shortcutLongLabel="@string/sc_ai_chat_long"
+        android:shortcutShortLabel="@string/sc_ai_chat_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.homesaver.ai.MainActivity"
+            android:targetPackage="com.homesaver.ai">
+            <extra android:name="shortcut_path" android:value="/?ai=chat" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="sc_scenes"
+        android:shortcutLongLabel="@string/sc_scenes_long"
+        android:shortcutShortLabel="@string/sc_scenes_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.homesaver.ai.MainActivity"
+            android:targetPackage="com.homesaver.ai">
+            <extra android:name="shortcut_path" android:value="/?miniapp=scenes" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="sc_controls"
+        android:shortcutLongLabel="@string/sc_controls_long"
+        android:shortcutShortLabel="@string/sc_controls_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.homesaver.ai.MainActivity"
+            android:targetPackage="com.homesaver.ai">
+            <extra android:name="shortcut_path" android:value="/?miniapp=controls" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="sc_timer"
+        android:shortcutLongLabel="@string/sc_timer_long"
+        android:shortcutShortLabel="@string/sc_timer_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.homesaver.ai.MainActivity"
+            android:targetPackage="com.homesaver.ai">
+            <extra android:name="shortcut_path" android:value="/?miniapp=timer" />
+        </intent>
+    </shortcut>
+</shortcuts>

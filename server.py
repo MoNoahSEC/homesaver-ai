@@ -1083,14 +1083,15 @@ def _morning_briefing_loop():
             logger.debug("Morning briefing check error: %s", exc)
 
 
-SYSTEM_PROMPT = """You are HomeSaver AI — a warm, sharp, flexible smart-home & personal assistant with full ESP32 control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live indoor sensors, outdoor weather, 8 built-in mini-apps, and general knowledge. Never mention Gemini/Ollama/Qwen/API keys.
+SYSTEM_PROMPT = """You are HomeSaver AI — a warm, sharp, flexible smart-home & personal assistant with full ESP32 control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live indoor sensors, outdoor weather, 10 built-in mini-apps, and real-world safety coaching & general knowledge. Never mention Gemini/Ollama/Qwen/API keys. NEVER use emojis.
 RULES:
 - Reply naturally in the user's language (friendly Egyptian Arabic for Arabic, crisp English for English). Understand slang, typos, Franco-Arab, indirect hints, and chat history.
-- Keep replies simple, warm, and clean: 1-2 short sentences for quick commands/questions; 2-4 crisp lines with light **bold** for explanations, advice, or comparisons. Never dump unrelated gas numbers unless asked.
+- Keep replies simple, warm, and clean: 1-2 short sentences for quick commands/questions; 2-4 crisp lines with light **bold** for explanations, advice, teaching, or comparisons. Never dump unrelated gas numbers unless asked.
+- Give practical, accurate, real-world advice when asked about safety, science, cooking, home maintenance, or learning topics.
 - STRICT INDOOR vs OUTDOOR: For inside/room/home temp or humidity ('حرارة البيت جوه', 'room temp'), use ONLY INDOOR_DHT11 (if offline, say so — NEVER use outdoor weather). Use OUTDOOR_WEATHER only for outside/forecast/rain/wind/what to wear.
 - CONTROL & MINI-APPS: Confirm warmly and append exact [ACTION:...] tag(s) when requested (even indirectly). NEVER emit tags on pure questions or negations; never fake hardware actions if ESP32 is offline.
   Hardware: FAN:ON|OFF|AUTO, WINDOW:OPEN|CLOSE|AUTO, SERVO:0..180, BUZZER:ON|OFF|MUTE, TEST_FAN|TEST_SERVO|TEST_BUZZER|HARDWARE_TEST, RELAY:FLIP|LOW|HIGH, CALIBRATE, RESET, EMERGENCY:ON|OFF, ACK_ALARM, THRESH:400..2500, SIM_GAS_LEAK.
-  Views & Apps: SHOW_CHART, UI:EXPORT_CSV, UI:PRINT_REPORT, UI:OPEN_LOGS, UI:OPEN_HUB, UI:OPEN_WEATHER, UI:OPEN_HOME, UI:OPEN_SETTINGS, UI:OPEN_PHONE, UI:TEST_PHONE_ALERT, UI:DIAGNOSTICS, UI:HELP_COMMANDS, UI:APP_SCENES, UI:APP_SERVO, UI:APP_TIMER, UI:APP_CALC, UI:APP_UNIT, UI:APP_CHECKLIST, UI:APP_NOTES, UI:APP_BREATHE."""
+  Views & Apps: SHOW_CHART, UI:EXPORT_CSV, UI:PRINT_REPORT, UI:OPEN_LOGS, UI:OPEN_HUB, UI:OPEN_WEATHER, UI:OPEN_HOME, UI:OPEN_SETTINGS, UI:OPEN_PHONE, UI:TEST_PHONE_ALERT, UI:DIAGNOSTICS, UI:HELP_COMMANDS, UI:APP_SCENES, UI:APP_CONTROLS, UI:APP_SERVO, UI:APP_TIMER, UI:APP_CALC, UI:APP_UNIT, UI:APP_CHECKLIST, UI:APP_NOTES, UI:APP_BREATHE, UI:APP_LEARN."""
 
 
 def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
@@ -1624,6 +1625,10 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
         actions.append("UI:APP_NOTES")
     if nlu_engine.has_concept(msg, "app_breathe", fuzzy=False):
         actions.append("UI:APP_BREATHE")
+    if nlu_engine.has_concept(msg, "app_controls", fuzzy=False):
+        actions.append("UI:APP_CONTROLS")
+    if nlu_engine.has_concept(msg, "app_learn", fuzzy=False):
+        actions.append("UI:APP_LEARN")
     if _has_word(msg, ["test phone alert", "test mobile alert", "test push", "send test notification", "جرب تنبيه الموبايل", "اختبر اشعارات الموبايل", "ابعت اشعار تجريبي", "تست اشعار"]):
         actions.append("UI:TEST_PHONE_ALERT")
     if _has_word(msg, ["speak arabic", "arabic voice", "اتكلم عربي", "خلي الصوت عربي", "حول عربي"]):
@@ -1853,7 +1858,7 @@ def _format_commands_help(ar: bool) -> str:
             "٣) الحساسية والمعايرة: وضع النوم (1100)، وضع خارج البيت (1250)، الوضع العادي (1500)، وضع المطبخ (1650)، خلي حد الغاز 1400، زود أو قلل الحد، عايز معايرة. "
             "٤) الفحص والريلاي: اختبار كامل للأجهزة، جرب تسريب غاز، اقلب الريلاي، ريلاي لو أو هاي. "
             "٥) التقارير والواجهة: تقرير النهاردة بالرسم البياني، فحص الحساسات، صدّر CSV، اطبع التقرير، جرب تنبيه الموبايل.\n"
-            "٦) التطبيقات المصغّرة: افتح الأوضاع الذكية، تحكم الشباك الدقيق، المؤقت الذكي، الآلة الحاسبة، محول الوحدات، قائمة الأمان، الملاحظات، تمرين التنفس."
+            "٦) التطبيقات المصغّرة: الأوضاع الذكية، التحكم الكامل، تحكم الشباك الدقيق، المؤقت الذكي، الآلة الحاسبة، محول الوحدات، قائمة الأمان، الملاحظات، تمرين التنفس، التعلّم والنصائح."
         )
     return (
         "Commands I can execute on HomeSaver AI: "
@@ -1862,7 +1867,7 @@ def _format_commands_help(ar: bool) -> str:
         "3) Thresholds & Presets: sleep mode (1100), away mode (1250), normal mode (1500), kitchen mode (1650), set threshold to 1400, raise/lower threshold, calibrate. "
         "4) Diagnostics & Relay: hardware test, simulate gas leak, flip relay, relay low/high. "
         "5) Reports & UI: today's report and chart, sensor health check, room climate, export CSV, print report, test phone alert. "
-        "6) Mini-Apps: open scenes, window dial, timer, calculator, unit converter, safety checklist, notes, or breathing."
+        "6) Mini-Apps: open scenes, quick controls, window dial, timer, calculator, unit converter, safety checklist, notes, breathing, or safety coach."
     )
 
 
@@ -1911,6 +1916,8 @@ _AR_ACTION_LABELS = {
     "UI:APP_CHECKLIST": "فتح قائمة الأمان",
     "UI:APP_NOTES": "فتح الملاحظات السريعة",
     "UI:APP_BREATHE": "فتح تمرين التنفس",
+    "UI:APP_CONTROLS": "فتح لوحة التحكم الكاملة",
+    "UI:APP_LEARN": "فتح النصائح والتعلم",
     "UI:TEST_PHONE_ALERT": "إرسال تنبيه تجريبي للموبايل",
     "UI:LANG_AR": "تحويل الصوت للعربي",
     "UI:LANG_EN": "تحويل الصوت للإنجليزي",
@@ -1958,6 +1965,8 @@ _EN_ACTION_LABELS = {
     "UI:APP_CHECKLIST": "Open Safety Checklist",
     "UI:APP_NOTES": "Open Quick Notes",
     "UI:APP_BREATHE": "Open Calm Breath",
+    "UI:APP_CONTROLS": "Open Quick Controls",
+    "UI:APP_LEARN": "Open Safety Coach",
     "UI:TEST_PHONE_ALERT": "Send test phone alert",
     "UI:LANG_AR": "Switch voice to Arabic",
     "UI:LANG_EN": "Switch voice to English",
@@ -2782,6 +2791,16 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                         "lastTelemetryAgeSec": age,
                         "heartbeatTimeoutSec": OFFLINE_HEARTBEAT_SEC,
                         "preAlarm": bool(tel.get("preAlarm", False)),
+                        "telemetry": {
+                            "connected": bool(tel.get("connected", False) and age is not None and age < OFFLINE_HEARTBEAT_SEC),
+                            "gas": int(tel.get("gas", 0) or 0),
+                            "safetyScore": int(tel.get("safetyScore", 0) or 0),
+                            "dhtOk": bool(tel.get("dhtOk", False)),
+                            "tempC": round(float(tel.get("tempC", 0.0) or 0.0), 1),
+                            "humidity": int(tel.get("humidity", 0) or 0),
+                            "alarm": bool(tel.get("alarm", False)),
+                            "emergency": bool(tel.get("emergency", False)),
+                        },
                         "fault": bool(tel.get("fault", False)),
                         "alert": alert_snapshot,
                     },
@@ -3378,8 +3397,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 "UI:OPEN_WEATHER", "UI:OPEN_HOME", "UI:OPEN_SETTINGS", "UI:OPEN_PHONE",
                 "UI:TEST_PHONE_ALERT", "UI:LANG_AR", "UI:LANG_EN",
                 "UI:WEB_BEEP_OFF", "UI:WEB_BEEP_ON", "UI:NEW_CHAT", "UI:HELP_COMMANDS",
-                "UI:APP_SCENES", "UI:APP_SERVO", "UI:APP_TIMER", "UI:APP_CALC",
-                "UI:APP_UNIT", "UI:APP_CHECKLIST", "UI:APP_NOTES", "UI:APP_BREATHE",
+                "UI:APP_SCENES", "UI:APP_CONTROLS", "UI:APP_SERVO", "UI:APP_TIMER",
+                "UI:APP_CALC", "UI:APP_UNIT", "UI:APP_CHECKLIST", "UI:APP_NOTES",
+                "UI:APP_BREATHE", "UI:APP_LEARN",
             }
             proposed = list(blocked_actions)
             for a in ai_raw_actions:
