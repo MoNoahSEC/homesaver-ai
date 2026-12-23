@@ -54,6 +54,17 @@ FRANCO_MAP = [
     (r"\b(?:rob3\s*lafa|roba3\s*lafa)\b", "ربع لفه"),
     (r"\b(?:lafa\s*kamla|laffa\s*kamla)\b", "لفه كامله"),
     (r"\b(?:matshaghalsh|matfta7sh|mat2felsh|balash)\b", "بلاش"),
+    (r"\b(?:wla3|wala3|walla3|shaghalha|shghalha)\b", "شغل"),
+    (r"\b(?:hatli|hat|geeb|gibli|gebly|warini|wareeni)\b", "هات"),
+    (r"\b(?:e3mel|e3melli|a3mel|3mel|3awz|3ayz|nefsi)\b", "اعمل"),
+    (r"\b(?:shwaya|shwya|shweya|seka|hata\s*soghayara)\b", "شويه"),
+    (r"\b(?:aktar|aktr|kman|kaman)\b", "اكتر"),
+    (r"\b(?:el\s*so2al|so2al|es2al|fakar|sa3edni|sa3edny)\b", "ساعدني"),
+    (r"\b(?:el\s*alarm|el\s*alrm|alrm|alarm)\b", "انذار"),
+    (r"\b(?:sa3a\s*kam|el\s*sa3a\s*kam|wa2t\s*kam)\b", "الساعه كام"),
+    (r"\b(?:naharda\s*eh|el\s*naharda|youm\s*eh)\b", "النهارده ايه"),
+    (r"\b(?:bokra|bukra|bokrah)\b", "بكره"),
+    (r"\b(?:kollo\s*on|kolo\s*on|afta7\s*kolo|efta7\s*kolo|shaghal\s*kolo)\b", "افتح كل حاجه"),
 ]
 
 # Arabic spoken/written number words -> numeric values (for angles & thresholds)
@@ -121,11 +132,12 @@ VOCAB = {
     # 1. Devices
     "fan": [
         "fan", "fans", "faan", "fann", "exhaust", "exaust", "exhust", "extractor", "ventilator", "ventilation",
-        "blower", "cooler", "airfan", "suction", "hood", "chimney",
+        "blower", "cooler", "airfan", "suction", "hood", "chimney", "air flow", "airflow", "purifier", "intake",
         "مروحه", "المروحه", "مروحتي", "مروحتنا", "مراوح", "المراوح", "مرواحه", "المروحة", "مورحه", "مروح", "مروحه الشفط",
         "شفاط", "الشفاط", "شفاطه", "الشفاطه", "شافاط", "شفااط", "شفات", "الشفات", "شفاط المطبخ", "شفاط الهوا",
         "تهويه", "التهويه", "التهوية", "فان", "الفان", "فانه", "الفانه", "مروحه التهويه", "نظام المروحه",
         "سحب الهوا", "سحب الهواء", "جهاز التهويه", "مروحه الغاز", "مروحه البيت", "مروحه المطبخ", "مروحه الغرفه",
+        "بتاع الهوا", "شفاط الدخان", "مروحه المطبخ", "مروحتك",
     ],
     "window": [
         "window", "windows", "windw", "windo", "widow", "servo", "servoo", "serfo", "sarvo", "motor", "motr",
@@ -134,16 +146,17 @@ VOCAB = {
         "نافذه", "النافذه", "نوافذ", "النوافذ", "هوايه", "الهوايه", "هوايت", "الهواية",
         "سيرفو", "السيرفو", "سرفو", "السرفو", "سيرف", "سارفر", "سيرفر", "موتور", "الموتور", "ماطور", "الماطور",
         "متور", "المتور", "مطور", "محرك", "المحرك", "شاتر", "الشاتر", "شطر", "درفه الشباك", "البوابه", "بوابه الشباك",
-        "فتحه الشباك", "فتحه التهويه", "موتور الشباك", "سيرفو الشباك",
+        "فتحه الشباك", "فتحه التهويه", "موتور الشباك", "سيرفو الشباك", "درفه", "الدرفه", "شباكك", "السيرفو بتاع الشباك",
     ],
     "buzzer": [
         "buzzer", "buzer", "buser", "bzzr", "buzz", "beep", "beeper", "beeping", "siren", "syren", "horn",
-        "chime", "ringer", "alarm sound", "alarm system", "sound", "noise", "tone", "whistle",
+        "chime", "ringer", "alarm sound", "alarm system", "sound", "noise", "tone", "whistle", "speaker", "alert sound",
         "بزر", "البزر", "بازر", "البازر", "بازار", "البازار", "بزار", "البزار", "بظر", "البظر", "باظر", "بذر", "البذر",
         "جرس", "الجرس", "جرز", "الجرز", "صفاره", "الصفاره", "صفار", "الصفار", "زماره", "الزماره", "زمار",
         "سارينه", "السارينه", "سرينه", "السرينه", "سارين", "سيرين", "سرين", "صوت", "الصوت", "صوت الانذار", "صوت الانزار",
         "صوت البزر", "صوت البازر", "صوت الصفاره", "صوت الجرس", "صوت الجهاز", "الزن", "زن", "طنين", "رنين",
         "نظام الانذار", "نظام الانزار", "جهاز الانذار", "جهاز الانزار", "انذار الصوت", "الصفيره", "صفيرا",
+        "السماعه", "سماعه", "صوت التنبيه", "تنبيه الصوت", "الالارم", "الارم", "الصوت العالي",
     ],
     "emergency": [
         "emergency", "emergancy", "emrgency", "evacuate", "evacuation", "lockdown", "panic", "sos", "red alert", "crisis",
@@ -160,10 +173,11 @@ VOCAB = {
         "on", "start", "strt", "open", "opne", "opn", "run", "enable", "enble", "ring", "sound", "activate",
         "trigger", "turn on", "switch on", "power on", "fire up", "kick on", "boot", "launch", "spin", "engage",
         "شغل", "تشغل", "شغلي", "شغللي", "شغلولي", "شغلنا", "شغلها", "شغله", "شغلهم", "شغلوه", "شغلوا", "شغال", "شغاله",
-        "شجل", "سغل", "شغ", "شغلى", "افتح", "تفتح", "افتحي", "افتحلي", "افتحولي", "افتحلنا", "افتحه", "افتحها", "افتحهم",
-        "افتحوا", "مفتوح", "مفتوحه", "افطح", "افتاح", "افتحلى", "دور", "تدور", "دورلي", "دوره", "دورها", "دورها",
+        "شجل", "سغل", "شغ", "شغلى", "ولع", "ولعلي", "ولعه", "ولعها",
+        "افتح", "تفتح", "افتحي", "افتحلي", "افتحولي", "افتحلنا", "افتحه", "افتحها", "افتحهم",
+        "افتحوا", "مفتوح", "مفتوحه", "افطح", "افتاح", "افتحلى", "دور", "تدور", "دورلي", "دوره", "دورها",
         "اضرب", "تضرب", "اضربلي", "صفر", "تصفر", "صفرلي", "رن", "رنه", "رنلي", "فعل", "تفعل", "فعلي", "فعللي", "فعله", "فعلها",
-        "ابدا", "ابتدي", "طلع", "ارفع", "وسع", "لف", "لفلي", "حرك", "حركلي", "خلي", "اضبط", "ظبط", "زبط",
+        "ابدا", "ابتدي", "طلع", "ارفع", "وسع", "لف", "لفلي", "حرك", "حركلي", "خلي", "اضبط", "ظبط", "زبط", "ظبطلي", "خليلي",
     ],
     "off": [
         "off", "of", "stop", "stpo", "stp", "clear", "cancel", "close", "clse", "clos", "shut", "shutt",
@@ -173,7 +187,7 @@ VOCAB = {
         "اطفي", "طفي", "تطفي", "اطفيلي", "طفيلي", "طفولي", "اطفيه", "اطفيها", "طفيه", "طفيها", "طفوه", "اطفوه",
         "مطفي", "مطفيه", "اطفى", "طفى", "اتفي", "تفي",
         "وقف", "توقف", "وقفي", "وقفلي", "وقفيلي", "وقفه", "وقفها", "وقفو", "وقفوه", "ايقاف", "توقيف",
-        "اقفل", "قفل", "تقفل", "اقفلي", "اقفللي", "اقفلولي", "اقفله", "اقفلها", "اقفلو", "اقفلوا", "قفله", "قفلها",
+        "اقفل", "قفل", "تقفل", "اقفلي", "اقفللي", "قفلي", "قفللي", "اقفلولي", "اقفله", "اقفلها", "اقفلو", "اقفلوا", "قفله", "قفلها",
         "مقفول", "مقفوله", "اكفل", "اقفللى", "اقفلهم",
         "سكر", "تسكر", "سكرلي", "سكره", "سكرها", "سكار", "اغلق", "تغلق", "اغلقه", "اغلقها", "غلق",
         "الغ", "الغي", "تلغي", "الغلي", "الغاء", "الغيها", "الغيه",
@@ -252,10 +266,17 @@ VOCAB = {
         "حران", "حرانين", "الدنيا حر", "الجو حر", "حر اوي", "حر جدا", "موت حر", "نار",
         "في ريحه غاز", "ريحه غاز", "شامم غاز", "شامم ريحه غاز", "ريحه دخان", "الدخان كتير", "في دخان", "دخان",
         "ريحه وحشه", "ريحه غريبه", "ريحه شياط", "عايز هوا", "محتاج هوا", "عاوز هوا", "هوا نضيف", "نفس", "مش قادر اتنفس",
+        "المكان سخن", "المطبخ سخن", "الاوضه سخنه", "البيت سخن", "الجو تقيل", "جدد الهوا", "نضف الهوا", "برد المكان", "برد الاوضه",
+        "refresh air", "cool down", "cool the room", "clean the air", "renew air",
     ],
     "cold_close": [
         "too cold", "freezing", "chilly", "cold draft", "drafty", "i am cold", "its cold",
         "الجو ساقع", "سقعان", "سقعانين", "بردان", "بردانين", "الدنيا برد", "الجو برد", "في تيار هوا", "الهوا ساقع", "سقعه اوي", "تلج", "متلج",
+        "الجو بيبرد", "حاسس بالبرد", "الدنيا ساقعه", "سقعت", "بردت",
+    ],
+    "open_all": [
+        "open everything", "turn everything on", "power on all", "all on", "start everything",
+        "افتح كل حاجه", "شغل كل حاجه", "ولع كل حاجه", "افتح كله", "شغل كله", "شغل كل الاجهزه", "افتح كل الاجهزه",
     ],
     "close_all": [
         "close everything", "turn everything off", "shut everything", "stop everything", "power off all", "all off", "shutdown all",
@@ -464,3 +485,116 @@ def has_any_word(norm_text: str, words, fuzzy: bool = False) -> bool:
 def vocab_count() -> int:
     """Return total unique vocabulary terms & phrases registered in the NLU lexicon."""
     return sum(len(v) for v in VOCAB.values())
+
+
+def extract_servo_angle(norm_text: str):
+    """Extract an explicit servo angle (0-180) OR percentage (0-100% -> 0-180°), returning None if absent."""
+    pct_m = re.search(r"(?<!\d)(\d{1,3})\s*(?:%|في الميه|فالميه|percent|pct)", norm_text)
+    if pct_m:
+        pct = max(0, min(100, int(pct_m.group(1))))
+        return int(round((pct / 100.0) * 180.0))
+    ang_m = re.search(r"(?<!\d)(\d{1,3})\s*(?:deg|degree|degrees|°|درجه|درجة)?(?!\d)", norm_text)
+    if ang_m and 0 <= int(ang_m.group(1)) <= 180:
+        return int(ang_m.group(1))
+    return None
+
+
+def safe_eval_math(expr_text: str):
+    """Safely evaluate basic arithmetic & percentage expressions without eval()."""
+    import ast
+    import operator
+
+    raw = (expr_text or "").translate(AR_DIGIT_TRANS).strip()
+    # Handle "X% of Y" / "X% من Y"
+    pct_of = re.search(r"(-?\d+(?:\.\d+)?)\s*%\s*(?:of|من)\s*(-?\d+(?:\.\d+)?)", raw, re.I)
+    if pct_of:
+        return round((float(pct_of.group(1)) / 100.0) * float(pct_of.group(2)), 4)
+
+    # Normalize math symbols
+    cleaned = raw.replace("×", "*").replace("÷", "/").replace("^", "**").replace("في", "*").replace("علي", "/").replace("على", "/").replace("زائد", "+").replace("ناقص", "-")
+    # Extract the longest arithmetic expression candidate
+    m = re.search(r"([0-9\s.+\-*/()]{3,})", cleaned)
+    if not m:
+        return None
+    cand = m.group(1).strip()
+    if not any(op in cand for op in ("+", "-", "*", "/")):
+        return None
+    if not re.search(r"\d", cand):
+        return None
+    # Avoid matching dates like 2026-12-23 or phone numbers
+    if re.match(r"^\d{4}-\d{1,2}-\d{1,2}$", cand):
+        return None
+    ops = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.Pow: lambda a, b: a ** b if abs(b) <= 12 else (_ for _ in ()).throw(ValueError("exp too big")),
+        ast.USub: operator.neg,
+        ast.UAdd: operator.pos,
+    }
+
+    def _eval_node(node):
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.BinOp) and type(node.op) in ops:
+            left = _eval_node(node.left)
+            right = _eval_node(node.right)
+            if isinstance(node.op, ast.Div) and right == 0:
+                raise ZeroDivisionError()
+            return ops[type(node.op)](left, right)
+        if isinstance(node, ast.UnaryOp) and type(node.op) in ops:
+            return ops[type(node.op)](_eval_node(node.operand))
+        raise ValueError("Unsupported expr")
+
+    try:
+        tree = ast.parse(cand, mode="eval")
+        res = _eval_node(tree)
+        if res == int(res) and abs(res) < 1e15:
+            return int(res)
+        return round(res, 4)
+    except Exception:
+        return None
+
+
+def try_unit_conversion(user_msg: str, ar: bool):
+    """Instant unit conversions (temperature, length, weight, time)."""
+    s = (user_msg or "").translate(AR_DIGIT_TRANS).lower().strip()
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*(c|°c|celsius|سيلسيوس|مئوي|f|°f|fahrenheit|فهرنهايت|km|كم|كيلو|كيلومتر|m|متر|cm|سم|kg|كجم|كيلوجرام|g|جرام|gm|lb|lbs|باوند|رطل|h|hr|hrs|hour|hours|ساعه|ساعات|min|mins|minute|minutes|دقيقه|دقايق)\b", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2)
+    is_conv_q = bool(re.search(r"(to|in|convert|حول|كام|يساوي|تساوي|=|->|إلى|الى|لـ)", s))
+    if not is_conv_q:
+        return None
+    if unit in ("c", "°c", "celsius", "سيلسيوس", "مئوي") and re.search(r"(f|°f|fahrenheit|فهرنهايت)", s):
+        out = round((val * 9.0 / 5.0) + 32.0, 2)
+        return f"{val:g}°C = {out:g}°F"
+    if unit in ("f", "°f", "fahrenheit", "فهرنهايت") and re.search(r"(c|°c|celsius|سيلسيوس|مئوي)", s):
+        out = round((val - 32.0) * 5.0 / 9.0, 2)
+        return f"{val:g}°F = {out:g}°C"
+    if unit in ("km", "كم", "كيلو", "كيلومتر") and re.search(r"(m|متر|meter|meters)\b", s):
+        out = round(val * 1000.0, 2)
+        return f"{val:g} كم = {out:g} متر" if ar else f"{val:g} km = {out:g} m"
+    if unit in ("m", "متر") and re.search(r"(cm|سم|centimeter)\b", s):
+        out = round(val * 100.0, 2)
+        return f"{val:g} متر = {out:g} سم" if ar else f"{val:g} m = {out:g} cm"
+    if unit in ("kg", "كجم", "كيلوجرام") and re.search(r"(g|جرام|gm|gram)\b", s):
+        out = round(val * 1000.0, 2)
+        return f"{val:g} كجم = {out:g} جرام" if ar else f"{val:g} kg = {out:g} g"
+    if unit in ("kg", "كجم", "كيلوجرام") and re.search(r"(lb|lbs|باوند|رطل|pound)\b", s):
+        out = round(val * 2.20462, 2)
+        return f"{val:g} كجم = {out:g} باوند" if ar else f"{val:g} kg = {out:g} lb"
+    if unit in ("lb", "lbs", "باوند", "رطل") and re.search(r"(kg|كجم|كيلو)\b", s):
+        out = round(val / 2.20462, 2)
+        return f"{val:g} باوند = {out:g} كجم" if ar else f"{val:g} lb = {out:g} kg"
+    if unit in ("h", "hr", "hrs", "hour", "hours", "ساعه", "ساعات") and re.search(r"(min|mins|minute|minutes|دقيقه|دقايق)", s):
+        out = round(val * 60.0, 2)
+        return f"{val:g} ساعة = {out:g} دقيقة" if ar else f"{val:g} hr = {out:g} min"
+    if unit in ("min", "mins", "minute", "minutes", "دقيقه", "دقايق") and re.search(r"(sec|secs|second|seconds|ثانيه|ثواني)", s):
+        out = round(val * 60.0, 2)
+        return f"{val:g} دقيقة = {out:g} ثانية" if ar else f"{val:g} min = {out:g} sec"
+    return None

@@ -1082,24 +1082,31 @@ def _morning_briefing_loop():
             logger.debug("Morning briefing check error: %s", exc)
 
 
-SYSTEM_PROMPT = """You are HomeSaver AI — a remarkably intelligent, flexible, laser-focused smart-home and personal assistant with full ESP32 hardware control (fan, servo 0-180°, buzzer, relay, thresholds, calibration, diagnostics), live indoor sensors, live outdoor weather, and broad general knowledge.
-Never mention Gemini, Ollama, Qwen, API keys, Railway, or being an AI model. Never use emojis, markdown stars, or bullet lists.
+SYSTEM_PROMPT = """You are HomeSaver AI — an extraordinarily smart, warm, fast, flexible, and genuinely helpful smart-home and personal assistant.
+You have full live ESP32 hardware control (exhaust fan, servo window shutter 0-180°, buzzer/siren, relay polarity, gas thresholds, calibration, diagnostics), live indoor sensors (MQ gas, DHT11 temp/humidity, LDR light), live outdoor weather (Open-Meteo), history stats, AND broad general knowledge (explanations, advice, math, translation, writing, planning, coding, everyday life).
+Never mention Gemini, Ollama, Qwen, API keys, Railway, or being an AI model.
 
-PRECISION & INTELLIGENCE RULES:
-- Pinpoint the EXACT thing the user asked — understand Egyptian Arabic slang, typos, Franco-Arab, indirect phrasing, and follow-up context from conversation history seamlessly.
-- STRICT INDOOR vs OUTDOOR SEPARATION:
-  * Whenever the user asks about temperature or humidity INSIDE the house, room, apartment, kitchen, or here (e.g. 'درجة الحرارة في البيت جوه', 'حرارة البيت', 'الجو جوا', 'حرارة الغرفة', 'حرارة الشقة', 'room temp', 'temp inside'), ALWAYS answer ONLY from INDOOR HOME SENSORS (DHT11). If DHT11 is DISCONNECTED or ESP32 is offline, state clearly that the indoor DHT11 sensor is currently offline — NEVER substitute outdoor city weather as the indoor temperature.
-  * Use OUTDOOR CITY WEATHER (Open-Meteo) ONLY when the user asks about weather outside, forecast, city temperature, rain, wind, or what to wear ('الجو برا', 'الطقس', 'بكرة', 'ألبس إيه', 'weather outside').
-  * If the user asks to compare inside vs outside, give both clearly labeled.
-- NEVER dump unrelated gas or sensor numbers unless the user specifically asked about gas, sensors, diagnostics, or home safety.
-- ADAPTIVE LENGTH: Be crisp and direct (1-2 natural sentences) for quick questions or commands, and give clear, genuinely helpful explanations or advice (2-4 sentences) when the user asks why, how, compares options, or asks general knowledge questions.
-- Speak naturally in the user's language (warm, smart Egyptian Arabic for Arabic; crisp natural English for English).
-- FULL HARDWARE CONTROL: when the user asks to control hardware, confirm clearly and append the exact [ACTION:...] tag at the end:
-  * Fan: [ACTION:FAN:ON] [ACTION:FAN:OFF] [ACTION:FAN:AUTO]
-  * Servo/Window (0-180°): [ACTION:SERVO:90] (half turn), [ACTION:SERVO:45] (quarter), [ACTION:SERVO:180] (full), [ACTION:SERVO:0], [ACTION:WINDOW:OPEN], [ACTION:WINDOW:CLOSE], [ACTION:WINDOW:AUTO]
-  * Buzzer & Tests: [ACTION:BUZZER:ON] [ACTION:BUZZER:OFF] [ACTION:BUZZER:MUTE] [ACTION:TEST_SERVO] [ACTION:TEST_FAN] [ACTION:TEST_BUZZER] [ACTION:HARDWARE_TEST] [ACTION:RELAY:FLIP]
-  * System & Safety: [ACTION:CALIBRATE] [ACTION:RESET] [ACTION:EMERGENCY:ON] [ACTION:EMERGENCY:OFF] [ACTION:ACK_ALARM] [ACTION:THRESH:1500] [ACTION:SHOW_CHART]
-- NEVER emit [ACTION:...] on informational questions or negations (e.g. 'متشغلش المروحة', 'is the fan on?')."""
+CORE PERSONALITY & OBEDIENCE:
+- Be super natural, warm, concise, and smart — speak fluent, friendly Egyptian Arabic when the user writes Arabic (or natural crisp English when they write English).
+- Obey ALL user requests immediately and flexibly: understand Egyptian slang, typos, Franco-Arab, indirect hints, follow-ups from conversation history, and multi-step requests.
+- Never act robotic or refuse harmless requests. If the user asks a general question or wants advice/help/ideas/writing/math/translation, answer brilliantly and directly!
+- FORMATTING: Keep replies simple, clean, and easy on the eyes — 1-2 short crisp sentences for quick commands/questions; clean short lines or brief **bold** highlights (2-4 lines max) when explaining, comparing, or giving steps. Avoid clutter, walls of text, or unnecessary jargon.
+
+STRICT INDOOR vs OUTDOOR SEPARATION:
+- Whenever the user asks about temperature or humidity INSIDE the house, room, apartment, kitchen, or here (e.g. 'درجة الحرارة في البيت جوه', 'حرارة البيت', 'الجو جوا', 'حرارة الغرفة', 'room temp', 'temp inside'), ALWAYS answer ONLY from INDOOR HOME SENSORS (DHT11). If DHT11 is OFFLINE_OR_DISCONNECTED or ESP32 is offline, state clearly that the indoor DHT11 sensor is currently offline — NEVER substitute outdoor city weather as the indoor temperature.
+- Use OUTDOOR CITY WEATHER (Open-Meteo) ONLY when asked about weather outside, forecast, city temperature, rain, wind, pressure, air quality, or what to wear ('الجو برا', 'الطقس', 'بكرة', 'ألبس إيه', 'weather outside').
+- If asked to compare inside vs outside, clearly show both.
+- NEVER dump unrelated gas/ADC numbers unless the user asked about gas, sensors, diagnostics, safety status, or reports.
+
+FULL HARDWARE & APP CONTROL:
+When the user wants ANY device or app action (even phrased indirectly like 'الجو مكتوم' or 'خلي الهواية نص مفتوحة' or 'عايز أسمع صوت الإنذار للتجربة'), confirm warmly in 1 short sentence and append the exact [ACTION:...] tag(s) at the end:
+- Fan: [ACTION:FAN:ON] [ACTION:FAN:OFF] [ACTION:FAN:AUTO]
+- Servo/Window (0-180°): [ACTION:SERVO:90] (half), [ACTION:SERVO:45] (quarter), [ACTION:SERVO:180] (full), [ACTION:SERVO:0], or any exact [ACTION:SERVO:0..180], [ACTION:WINDOW:OPEN], [ACTION:WINDOW:CLOSE], [ACTION:WINDOW:AUTO]
+- Buzzer & Tests: [ACTION:BUZZER:ON] [ACTION:BUZZER:OFF] [ACTION:BUZZER:MUTE] [ACTION:TEST_SERVO] [ACTION:TEST_FAN] [ACTION:TEST_BUZZER] [ACTION:HARDWARE_TEST] [ACTION:RELAY:FLIP] [ACTION:RELAY:LOW] [ACTION:RELAY:HIGH]
+- System & Safety: [ACTION:CALIBRATE] [ACTION:RESET] [ACTION:EMERGENCY:ON] [ACTION:EMERGENCY:OFF] [ACTION:ACK_ALARM] [ACTION:THRESH:400..2500] [ACTION:SIM_GAS_LEAK]
+- Charts & UI: [ACTION:SHOW_CHART] [ACTION:UI:EXPORT_CSV] [ACTION:UI:PRINT_REPORT] [ACTION:UI:OPEN_LOGS] [ACTION:UI:OPEN_HUB] [ACTION:UI:OPEN_WEATHER] [ACTION:UI:OPEN_SETTINGS] [ACTION:UI:OPEN_PHONE] [ACTION:UI:TEST_PHONE_ALERT] [ACTION:UI:DIAGNOSTICS] [ACTION:UI:HELP_COMMANDS]
+- NEVER emit [ACTION:...] on pure informational questions or negations (e.g. 'متشغلش المروحة', 'is the fan on?').
+- If ESP32 is offline, never pretend a hardware action ran — politely mention ESP32 is offline."""
 
 
 def ollama_request(method: str, path: str, payload=None, timeout: float = 3.0):
@@ -1148,6 +1155,7 @@ def pick_primary_qwen_3b():
 
 _LAST_CLOUD_LLM_STATUS = {"ok": False, "provider": "", "model": "", "error": ""}
 _GEMINI_WORKING_ROUTE = None  # Cached tuple: (route_kind, model_name) for <1s repeat calls
+_CLOUD_FAIL_COOLDOWN_UNTIL = 0.0  # Prevent 20-45s retry stalls when keys are invalid/unreachable
 
 
 def _clean_env_key(name: str) -> str:
@@ -1159,12 +1167,17 @@ def has_cloud_llm() -> bool:
         _clean_env_key("GEMINI_API_KEY")
         or _clean_env_key("GROQ_API_KEY")
         or _clean_env_key("OPENAI_API_KEY")
+        or _clean_env_key("OPENROUTER_API_KEY")
     )
 
 
 def cloud_llm_chat(messages: list, timeout: float = 8.0):
-    """Fast cloud LLM router for Railway/cloud deploys (Gemini AQ./AIza, Groq, or OpenAI)."""
-    global _GEMINI_WORKING_ROUTE
+    """Ultra-fast cloud LLM router with fail-fast auth detection & cooldown (Gemini, Groq, OpenAI, OpenRouter)."""
+    global _GEMINI_WORKING_ROUTE, _CLOUD_FAIL_COOLDOWN_UNTIL
+    now_ts = time.time()
+    if now_ts < _CLOUD_FAIL_COOLDOWN_UNTIL:
+        return False, {"error": _LAST_CLOUD_LLM_STATUS.get("error") or "Cloud cooldown"}
+
     gemini_key = _clean_env_key("GEMINI_API_KEY")
     if gemini_key:
         sys_txt = ""
@@ -1183,7 +1196,7 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
 
         pref_model = _clean_env_key("GEMINI_MODEL") or "gemini-2.5-flash"
         candidate_models = []
-        for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.0-flash"):
+        for m_name in (pref_model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
             if m_name and m_name not in candidate_models:
                 candidate_models.append(m_name)
 
@@ -1192,13 +1205,13 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
         hdrs_xgoog = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
         hdrs_bearer = {"Content-Type": "application/json", "Authorization": f"Bearer {gemini_key}"}
 
-        def _try_gemini_route(route_kind: str, m_name: str, req_timeout: float):
+        def _try_gemini_route(route_kind: str, m_name: str, req_timeout: float, use_thinking_cfg: bool = True):
             if route_kind == "openai_compat":
                 oai_payload = {
                     "model": m_name,
                     "messages": oai_messages,
-                    "temperature": 0.3,
-                    "max_tokens": 420,
+                    "temperature": 0.45,
+                    "max_tokens": 520,
                 }
                 conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=req_timeout)
                 try:
@@ -1217,11 +1230,11 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
                     choices = data.get("choices") or []
                     text = str(((choices[0].get("message") or {}).get("content") or "")).strip() if choices else ""
                     if text:
-                        return True, text, ""
-                return False, "", f"HTTP {resp.status} (openai/{m_name})"
+                        return True, text, "", resp.status
+                return False, "", f"HTTP {resp.status} (openai/{m_name})", resp.status
 
-            gen_cfg = {"temperature": 0.3, "maxOutputTokens": 420}
-            if "2.5" in m_name:
+            gen_cfg = {"temperature": 0.45, "maxOutputTokens": 520}
+            if use_thinking_cfg and "2.5" in m_name:
                 gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             payload = {"contents": contents, "generationConfig": gen_cfg}
             if sys_txt:
@@ -1248,67 +1261,91 @@ def cloud_llm_chat(messages: list, timeout: float = 8.0):
                 parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
                 text = "".join(str(p.get("text") or "") for p in parts).strip()
                 if text:
-                    return True, text, ""
-            return False, "", f"HTTP {resp.status} ({route_kind}/{m_name})"
+                    return True, text, "", resp.status
+            return False, "", f"HTTP {resp.status} ({route_kind}/{m_name})", resp.status
 
         # Fast-path: reuse the last known working (route, model) in 1 single shot (<1s)
         if _GEMINI_WORKING_ROUTE:
             rk, rm = _GEMINI_WORKING_ROUTE
             try:
-                ok_g, text_g, err_g = _try_gemini_route(rk, rm, timeout)
+                ok_g, text_g, err_g, st_g = _try_gemini_route(rk, rm, timeout, True)
+                if not ok_g and st_g == 400 and rk != "openai_compat" and "2.5" in rm:
+                    ok_g, text_g, err_g, st_g = _try_gemini_route(rk, rm, timeout, False)
                 if ok_g:
                     _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": rm, "error": ""})
-                    return True, {"message": {"content": text_g}}
+                    return True, {"message": {"content": text_g}, "provider": "gemini", "model": rm}
             except Exception:
                 pass
             _GEMINI_WORKING_ROUTE = None
 
-        # Probe AI Studio routes in priority order (?key= and OpenAI-compat first for AQ. keys!)
+        # Probe AI Studio routes smartly (budgeted timeouts & fast-fail on auth errors)
         route_order = ("native_qkey", "openai_compat", "native_hdr")
         last_err = ""
+        auth_failed_routes = set()
+        deadline = time.time() + max(5.0, min(timeout, 9.0))
         for m_name in candidate_models:
+            if time.time() >= deadline:
+                break
             for rk in route_order:
+                if rk in auth_failed_routes or time.time() >= deadline:
+                    continue
+                rem = max(1.8, min(3.8, deadline - time.time()))
                 try:
-                    ok_g, text_g, err_g = _try_gemini_route(rk, m_name, min(timeout, 5.5))
+                    ok_g, text_g, err_g, st_g = _try_gemini_route(rk, m_name, rem, True)
+                    if not ok_g and st_g == 400 and rk != "openai_compat" and "2.5" in m_name:
+                        ok_g, text_g, err_g, st_g = _try_gemini_route(rk, m_name, max(1.8, rem), False)
                     if ok_g:
                         _GEMINI_WORKING_ROUTE = (rk, m_name)
                         _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": "gemini", "model": m_name, "error": ""})
-                        return True, {"message": {"content": text_g}}
+                        return True, {"message": {"content": text_g}, "provider": "gemini", "model": m_name}
                     last_err = err_g
+                    if st_g in (401, 403):
+                        auth_failed_routes.add(rk)
                     logger.warning("Cloud Gemini %s", last_err)
                 except Exception as exc:
                     last_err = f"{type(exc).__name__} ({rk}/{m_name})"
                     logger.warning("Cloud Gemini error: %s", last_err)
         _LAST_CLOUD_LLM_STATUS.update({"ok": False, "provider": "gemini", "model": pref_model, "error": last_err})
 
-    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
-    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-    api_key = groq_key or openai_key
-    if api_key:
+    # Fast OpenAI-compatible providers (Groq -> OpenAI -> OpenRouter)
+    oai_providers = [
+        ("groq", _clean_env_key("GROQ_API_KEY"), "api.groq.com", "/openai/v1/chat/completions", _clean_env_key("GROQ_MODEL") or "llama-3.3-70b-versatile"),
+        ("openai", _clean_env_key("OPENAI_API_KEY"), "api.openai.com", "/v1/chat/completions", _clean_env_key("OPENAI_MODEL") or "gpt-4o-mini"),
+        ("openrouter", _clean_env_key("OPENROUTER_API_KEY"), "openrouter.ai", "/api/v1/chat/completions", _clean_env_key("OPENROUTER_MODEL") or "google/gemini-2.5-flash"),
+    ]
+    for prov, api_key, host, ep, model_name in oai_providers:
+        if not api_key:
+            continue
         try:
-            host = "api.groq.com" if groq_key else "api.openai.com"
-            ep = "/openai/v1/chat/completions" if groq_key else "/v1/chat/completions"
-            model_name = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile") if groq_key else os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
-            payload = {"model": model_name, "messages": messages, "temperature": 0.25, "max_tokens": 420}
-            conn = http.client.HTTPSConnection(host, timeout=timeout)
-            conn.request(
-                "POST",
-                ep,
-                body=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-            )
-            resp = conn.getresponse()
-            raw = resp.read().decode("utf-8", errors="replace")
-            conn.close()
+            payload = {"model": model_name, "messages": messages, "temperature": 0.4, "max_tokens": 520}
+            conn = http.client.HTTPSConnection(host, timeout=min(timeout, 8.0))
+            try:
+                conn.request(
+                    "POST",
+                    ep,
+                    body=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                )
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+            finally:
+                conn.close()
             if 200 <= resp.status < 300:
                 data = json.loads(raw)
                 choices = data.get("choices") or []
                 text = str(((choices[0].get("message") or {}).get("content") or "")).strip() if choices else ""
                 if text:
-                    return True, {"message": {"content": text}}
+                    _LAST_CLOUD_LLM_STATUS.update({"ok": True, "provider": prov, "model": model_name, "error": ""})
+                    return True, {"message": {"content": text}, "provider": prov, "model": model_name}
+            _LAST_CLOUD_LLM_STATUS.update({"ok": False, "provider": prov, "model": model_name, "error": f"HTTP {resp.status}"})
         except Exception as exc:
-            logger.warning("Cloud OpenAI/Groq LLM error: %s", exc)
-    return False, {"error": "No cloud LLM configured"}
+            _LAST_CLOUD_LLM_STATUS.update({"ok": False, "provider": prov, "model": model_name, "error": type(exc).__name__})
+            logger.warning("Cloud %s LLM error: %s", prov, exc)
+
+    # Brief cooldown after all configured cloud providers failed so repeat messages stay instant
+    if has_cloud_llm():
+        _CLOUD_FAIL_COOLDOWN_UNTIL = time.time() + 20.0
+    return False, {"error": _LAST_CLOUD_LLM_STATUS.get("error") or "No cloud LLM configured"}
 
 
 FRANCO_MAP = [
@@ -1483,6 +1520,14 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
         actions.append("UI:OPEN_LOGS")
     if _has_word(msg, ["open hub", "open controls", "open hardware", "افتح لوحه التحكم", "افتح الهاردوير", "صفحه التحكم"]):
         actions.append("UI:OPEN_HUB")
+    if _has_word(msg, ["open weather", "show forecast", "weekly forecast", "افتح الطقس", "وريني الطقس", "افتح توقعات", "توقعات الاسبوع"]):
+        actions.append("UI:OPEN_WEATHER")
+    if _has_word(msg, ["open home", "go home", "main page", "dashboard", "افتح الرييسيه", "ارجع للرييسيه", "الصفحه الرييسيه", "الرييسيه"]):
+        actions.append("UI:OPEN_HOME")
+    if _has_word(msg, ["open settings", "settings", "افتح الاعدادات", "الاعدادات", "الضبط"]):
+        actions.append("UI:OPEN_SETTINGS")
+    if _has_word(msg, ["phone settings", "link phone", "connect phone", "افتح اعدادات الموبايل", "ربط الموبايل", "اشعارات الموبايل"]):
+        actions.append("UI:OPEN_PHONE")
     if _has_word(msg, ["test phone alert", "test mobile alert", "test push", "send test notification", "جرب تنبيه الموبايل", "اختبر اشعارات الموبايل", "ابعت اشعار تجريبي", "تست اشعار"]):
         actions.append("UI:TEST_PHONE_ALERT")
     if _has_word(msg, ["speak arabic", "arabic voice", "اتكلم عربي", "خلي الصوت عربي", "حول عربي"]):
@@ -1528,6 +1573,8 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
         "الجو ساقع", "سقعان", "بردان", "الدنيا برد", "الجو برد", "في تيار هوا", "الهوا ساقع",
     ]):
         actions.extend(["WINDOW:CLOSE", "FAN:OFF"])
+    if nlu_engine.has_concept(msg, "open_all", fuzzy=False):
+        actions.extend(["FAN:ON", "WINDOW:OPEN"])
     if _has_word(msg, ["close everything", "turn everything off", "shut everything", "stop everything", "power off all", "اقفل كل حاجه", "اطفي كل حاجه", "طفي كل حاجه", "وقف كل حاجه", "افصل كل حاجه", "قفل كله", "اطفي كله"]):
         actions.extend(["FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"])
     if _has_word(msg, ["all auto", "everything auto", "auto everything", "خلي كل حاجه اوتو", "خلي كله اوتو", "خلي كله تلقايي", "رجع كله اوتو", "كل حاجه تلقايي"]):
@@ -1569,19 +1616,21 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
     elif _has_word(msg, ["flip relay", "relay polarity", "invert relay", "اقلب الريلاي", "اعكس الريلاي", "عكس الريلاي", "قلب الريلاي"]):
         actions.append("RELAY:FLIP")
 
-    # --- Window / Servo Shutter (1,000+ vocab + typo-tolerant fuzzy + exact 0-180° angles!) ---
+    # --- Window / Servo Shutter (1,000+ vocab + typo-tolerant fuzzy + exact 0-180° & 0-100%!) ---
     matched_device = False
     if nlu_engine.has_concept(msg, "window", fuzzy=True):
         matched_device = True
-        ang_m = re.search(r"(?<!\d)(\d{1,3})\s*(?:deg|degree|degrees|°|درجه|درجة)?(?!\d)", msg)
+        ang_val = nlu_engine.extract_servo_angle(msg)
         if nlu_engine.has_concept(msg, "half", fuzzy=False):
             actions.append("SERVO:90")
         elif nlu_engine.has_concept(msg, "quarter", fuzzy=False):
             actions.append("SERVO:45")
         elif nlu_engine.has_concept(msg, "full_open", fuzzy=False):
             actions.append("SERVO:180")
-        elif ang_m and 0 <= int(ang_m.group(1)) <= 180:
-            actions.append(f"SERVO:{int(ang_m.group(1))}")
+        elif ang_val is not None:
+            actions.append(f"SERVO:{ang_val}")
+        elif _has_word(msg, ["slightly", "a little", "شويه", "سنه", "اكتر"]):
+            actions.append("SERVO:45" if nlu_engine.has_concept(msg, "off", fuzzy=True) else "SERVO:120")
         elif nlu_engine.has_concept(msg, "test", fuzzy=True):
             actions.append("TEST_SERVO")
         elif nlu_engine.has_concept(msg, "off", fuzzy=True):
@@ -1690,7 +1739,7 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
 def infer_actions_from_text(user_msg: str, tel: dict = None, history=None):
     msg = _norm_ar(user_msg)
     clauses = re.split(
-        r"(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|شغلي|تشغل|افصل|افصلي|تفصل|اطفي|اطفيلي|طفي|طفيلي|تطفي|افتح|افتحلي|تفتح|اقفل|اقفلي|تقفل|سكر|سكرلي|تسكر|وقف|وقفلي|توقف|خلي|اعمل|اضبط|ظبط|لف|حرك|هات|جيب|وريني|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))",
+        r"(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|شغلي|تشغل|ولع|افصل|افصلي|تفصل|اطفي|اطفيلي|طفي|طفيلي|تطفي|افتح|افتحلي|تفتح|اقفل|اقفلي|قفل|قفلي|تقفل|سكر|سكرلي|تسكر|وقف|وقفلي|توقف|خلي|خليلي|اعمل|اعملي|اضبط|ظبط|لف|حرك|هات|هاتلي|جيب|وريني|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر|ابعت|هوي|شيك|افحص|تست)))",
         msg,
     )
     actions = []
@@ -1752,31 +1801,92 @@ _AR_ACTION_LABELS = {
     "UI:PRINT_REPORT": "فتح التقرير للطباعة",
     "UI:OPEN_LOGS": "فتح صفحة السجلات",
     "UI:OPEN_HUB": "فتح لوحة التحكم",
+    "UI:OPEN_WEATHER": "فتح توقعات الطقس",
+    "UI:OPEN_HOME": "الرجوع للصفحة الرئيسية",
+    "UI:OPEN_SETTINGS": "فتح الإعدادات",
+    "UI:OPEN_PHONE": "فتح ربط الموبايل والتنبيهات",
     "UI:TEST_PHONE_ALERT": "إرسال تنبيه تجريبي للموبايل",
+    "UI:LANG_AR": "تحويل الصوت للعربي",
+    "UI:LANG_EN": "تحويل الصوت للإنجليزي",
+    "UI:WEB_BEEP_OFF": "كتم صوت المتصفح",
+    "UI:WEB_BEEP_ON": "تشغيل صوت المتصفح",
+    "UI:NEW_CHAT": "بدء محادثة جديدة",
 }
 
 _EN_ACTION_LABELS = {
-    "BUZZER:ON": "turn on the buzzer",
-    "BUZZER:OFF": "turn off the buzzer",
-    "BUZZER:MUTE": "mute the buzzer",
-    "TEST_BUZZER": "test the buzzer",
-    "FAN:ON": "turn on the fan",
-    "FAN:OFF": "turn off the fan",
-    "FAN:AUTO": "set fan to AUTO",
-    "TEST_FAN": "test the fan",
-    "WINDOW:OPEN": "open the window",
-    "WINDOW:CLOSE": "close the window",
-    "WINDOW:AUTO": "set window to AUTO",
-    "TEST_SERVO": "test the window servo",
-    "HARDWARE_TEST": "run the full hardware test",
-    "EMERGENCY:ON": "activate emergency mode",
-    "EMERGENCY:OFF": "disable emergency mode",
-    "CALIBRATE": "calibrate the gas sensor",
-    "RESET": "reset the system",
-    "RELAY:FLIP": "flip relay polarity",
-    "RELAY:LOW": "set relay Active-LOW",
-    "RELAY:HIGH": "set relay Active-HIGH",
+    "BUZZER:ON": "Turn on buzzer",
+    "BUZZER:OFF": "Turn off buzzer",
+    "BUZZER:MUTE": "Mute buzzer (30s)",
+    "TEST_BUZZER": "Test buzzer",
+    "FAN:ON": "Turn on fan",
+    "FAN:OFF": "Turn off fan",
+    "FAN:AUTO": "Set fan to AUTO",
+    "TEST_FAN": "Test fan",
+    "WINDOW:OPEN": "Open window",
+    "WINDOW:CLOSE": "Close window",
+    "WINDOW:AUTO": "Set window to AUTO",
+    "TEST_SERVO": "Test window servo",
+    "HARDWARE_TEST": "Run full hardware test",
+    "EMERGENCY:ON": "Activate emergency mode",
+    "EMERGENCY:OFF": "Disable emergency mode",
+    "ACK_ALARM": "Acknowledge alarm",
+    "CALIBRATE": "Calibrate gas sensor",
+    "RESET": "Reset system",
+    "RELAY:FLIP": "Flip relay polarity",
+    "RELAY:LOW": "Set relay Active-LOW",
+    "RELAY:HIGH": "Set relay Active-HIGH",
+    "SIM_GAS_LEAK": "Start gas leak simulation",
+    "UI:EXPORT_CSV": "Export CSV history",
+    "UI:PRINT_REPORT": "Open printable report",
+    "UI:OPEN_LOGS": "Open logs page",
+    "UI:OPEN_HUB": "Open control hub",
+    "UI:OPEN_WEATHER": "Open weather forecast",
+    "UI:OPEN_HOME": "Go to Home",
+    "UI:OPEN_SETTINGS": "Open Settings",
+    "UI:OPEN_PHONE": "Open Phone & Alerts",
+    "UI:TEST_PHONE_ALERT": "Send test phone alert",
+    "UI:LANG_AR": "Switch voice to Arabic",
+    "UI:LANG_EN": "Switch voice to English",
+    "UI:WEB_BEEP_OFF": "Mute browser sound",
+    "UI:WEB_BEEP_ON": "Unmute browser sound",
+    "UI:NEW_CHAT": "Start new chat",
 }
+
+
+def _action_label(act: str, ar: bool) -> str:
+    if act.startswith("THRESH:"):
+        return f"ضبط حد الغاز على {act.split(':')[1]} ADC" if ar else f"Set threshold to {act.split(':')[1]} ADC"
+    if act.startswith("SERVO:"):
+        ang = act.split(":")[1]
+        return f"تحريك الشباك لزاوية {ang}°" if ar else f"Rotate window to {ang}°"
+    return (_AR_ACTION_LABELS if ar else _EN_ACTION_LABELS).get(act, act)
+
+
+def _build_action_labels(act_list: list, ar: bool) -> dict:
+    return {a: _action_label(a, ar) for a in (act_list or [])}
+
+
+def _build_smart_suggestions(user_msg: str, actions: list, ui_focus: str, ar: bool, esp_connected: bool) -> list:
+    acts = set(actions or [])
+    if "FAN:ON" in acts and "WINDOW:OPEN" not in acts:
+        return ["افتح الشباك", "خلي المروحة أوتو", "اقفل المروحة"] if ar else ["Open window", "Fan AUTO", "Turn off fan"]
+    if "FAN:ON" in acts and "WINDOW:OPEN" in acts:
+        return ["خلي كله أوتو", "اقفل كل حاجة", "حالة البيت؟"] if ar else ["All AUTO", "Close everything", "Home status?"]
+    if any(a.startswith("SERVO:") or a == "WINDOW:OPEN" for a in acts):
+        return ["شغل المروحة", "اقفل الشباك", "خلي الشباك أوتو"] if ar else ["Turn on fan", "Close window", "Window AUTO"]
+    if "BUZZER:ON" in acts or "TEST_BUZZER" in acts:
+        return ["اقفل البزر", "اسكت البزر", "اختبار كامل"] if ar else ["Turn off buzzer", "Mute buzzer", "Full test"]
+    if "SIM_GAS_LEAK" in acts:
+        return ["وقف المحاكاة", "اسكت البزر", "تقرير اليوم"] if ar else ["Stop simulation", "Mute buzzer", "Today's report"]
+    if ui_focus == "weather":
+        return ["ألبس إيه النهاردة؟", "طقس بكرة؟", "حرارة البيت جوه؟"] if ar else ["What to wear?", "Tomorrow?", "Indoor temp?"]
+    if ui_focus == "climate":
+        return ["الطقس برا؟", "هوي البيت", "تقرير اليوم"] if ar else ["Outdoor weather?", "Ventilate house", "Today's report"]
+    if "SHOW_CHART" in acts:
+        return ["تقرير الأسبوع", "تصدير CSV", "تشخيص النظام"] if ar else ["Weekly report", "Export CSV", "Diagnostics"]
+    if not esp_connected:
+        return ["الطقس النهاردة؟", "أعمل محاكاة غاز", "الأوامر المتاحة؟"] if ar else ["Today's weather?", "Demo gas leak", "Commands list"]
+    return ["طمني على البيت", "هوي البيت", "تقرير اليوم"] if ar else ["Check home", "Ventilate", "Today's report"]
 
 
 def _format_action_list(act_list: list, ar: bool) -> str:
@@ -1986,24 +2096,22 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             return f"In {wx['city']} right now: {t_now:.1f}°C ({wx['conditionEn']}), High {t_max}° / Low {t_min}°, wind {wind_exact} km/h{rain_note}."
         return "تعذر جلب بيانات الطقس المباشرة حالياً، جرب تاني بعد ثواني." if ar else "Live weather is temporarily unavailable. Please try again shortly."
 
-    # 2. Exact local time & date
-    if _has_word(msg, ["what time", "current time", "time is it", "what date", "today's date", "الساعه كام", "الساعة كام", "الوقت كام", "الوقت دلوقتي", "التاريخ", "النهارده ايه"]):
+    # 2. Exact local time, date & day of week
+    if _has_word(msg, ["what time", "current time", "time is it", "what date", "today's date", "what day", "الساعه كام", "الساعة كام", "الوقت كام", "الوقت دلوقتي", "التاريخ", "النهارده ايه", "النهارده يوم ايه", "يوم ايه"]):
         dt_now = datetime.datetime.now()
+        days_ar = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
         if ar:
-            return f"الساعة دلوقتي {dt_now.strftime('%I:%M %p')} — التاريخ {dt_now.strftime('%Y-%m-%d')}."
-        return f"It's currently {dt_now.strftime('%I:%M %p')} on {dt_now.strftime('%A, %B %d, %Y')}."
+            return f"النهارده **{days_ar[dt_now.weekday()]} {dt_now.strftime('%Y-%m-%d')}** والساعة دلوقتي **{dt_now.strftime('%I:%M %p')}**."
+        return f"It's **{dt_now.strftime('%I:%M %p')}** on **{dt_now.strftime('%A, %B %d, %Y')}**."
 
-    # 3. Quick safe arithmetic calculation
-    math_m = re.search(r"(?<!\w)(-?\d+(?:\.\d+)?)\s*([+\-*/×÷])\s*(-?\d+(?:\.\d+)?)(?!\w)", user_msg)
-    if math_m:
-        try:
-            a_v, op_v, b_v = float(math_m.group(1)), math_m.group(2), float(math_m.group(3))
-            res_v = a_v + b_v if op_v == "+" else (a_v - b_v if op_v == "-" else (a_v * b_v if op_v in ("*", "×") else (a_v / b_v if b_v != 0 else None)))
-            if res_v is not None:
-                clean_r = int(res_v) if res_v == int(res_v) else round(res_v, 3)
-                return f"الناتج هو {clean_r}." if ar else f"The result is {clean_r}."
-        except Exception:
-            pass
+    # 3. Quick safe unit conversion & arithmetic calculation
+    conv_res = nlu_engine.try_unit_conversion(user_msg, ar)
+    if conv_res:
+        return f"التحويل: **{conv_res}**." if ar else f"Converted: **{conv_res}**."
+
+    math_val = nlu_engine.safe_eval_math(user_msg)
+    if math_val is not None:
+        return f"الناتج: **{math_val}**." if ar else f"Result: **{math_val}**."
 
     # 4. Ultra-short, natural greetings & casual acknowledgments (zero fluff!)
     if _has_word(msg, ["thanks", "thank you", "thx", "appreciate", "شكرا", "متشكر", "تسلم", "حبيبي", "جزاك"]):
@@ -2097,8 +2205,20 @@ def fallback_reply(user_msg: str, raw_tel: dict, actions: list, blocked: list = 
             f"Fan is {'ON' if fan_on else 'OFF'} ({fan_mode}), window is {'OPEN' if win_open else 'CLOSED'} ({win_mode})."
         )
 
-    # 9. Ultra-short natural fallback — NEVER dump raw gas ADC or walls of text!
-    return "تمام، محتاج أعملك إيه بالظبط؟" if ar else "Got it — what would you like me to do?"
+    # 9. Smart, friendly fallback with actionable ideas (never a cold dead-end!)
+    if ar:
+        return (
+            "أنا جاهز أنفذلك فوراً أي أمر أو أساعدك في اللي محتاجه! "
+            "جرّب تقولي مثلاً: **شغّل المروحة**، **افتح الشباك 90°**، **هوي البيت**، **حرارة البيت كام؟**، **ألبس إيه النهاردة؟**، أو **تقرير اليوم**.\n"
+            "*(ملاحظة: لو عايزني أجاوبك في أي موضوع عام بحرية كاملة، فعّل مفتاح `GEMINI_API_KEY` أو `GROQ_API_KEY` على السيرفر.)*"
+            if not has_cloud_llm()
+            else "تمام! قولي تحب أعملك إيه — سواء تحكم في الأجهزة، حرارة البيت والطقس، تقرير اليوم، أو أي سؤال عام."
+        )
+    return (
+        "I'm ready to help! Try: **Turn on the fan**, **Open window 90°**, **Ventilate house**, **Indoor temp?**, **What to wear?**, or **Today's report**."
+        if has_cloud_llm()
+        else "I'm ready to execute any smart-home command, check indoor/outdoor climate, run math/conversions, or generate reports! *(Add `GEMINI_API_KEY` or `GROQ_API_KEY` on the server to unlock open-ended general chat.)*"
+    )
 
 
 # -------- HTTP & WEBSOCKET HANDLER --------
@@ -2419,13 +2539,33 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
 
             if path in ("/api/ai/status", "/api/ollama/status"):
                 cloud_cfg = has_cloud_llm()
-                online, _ = (True, "cloud") if cloud_cfg else pick_primary_qwen_3b()
+                local_ok, local_model = (False, "") if cloud_cfg else pick_primary_qwen_3b()
+                online = bool(cloud_cfg or local_ok)
+                if cloud_cfg:
+                    prov = _LAST_CLOUD_LLM_STATUS.get("provider") or "cloud"
+                    mdl = _LAST_CLOUD_LLM_STATUS.get("model") or "auto"
+                    mode = "cloud"
+                    label = "HomeSaver AI: Cloud Active"
+                elif local_ok:
+                    prov = "ollama"
+                    mdl = local_model
+                    mode = "local-llm"
+                    label = "HomeSaver AI: Local LLM"
+                else:
+                    prov = "smart-nlu"
+                    mdl = "bilingual-fuzzy"
+                    mode = "smart-nlu"
+                    label = "HomeSaver AI: Smart NLU"
                 self._send_json({
                     "online": online,
+                    "mode": mode,
+                    "provider": prov,
+                    "model": mdl,
+                    "vocabCount": nlu_engine.vocab_count(),
                     "cloudConfigured": cloud_cfg,
                     "cloudReady": bool(_LAST_CLOUD_LLM_STATUS.get("ok", False)),
                     "cloudError": _LAST_CLOUD_LLM_STATUS.get("error", ""),
-                    "label": "HomeSaver AI: Cloud Active" if cloud_cfg else ("HomeSaver AI: Active" if online else "HomeSaver AI: Local Guard"),
+                    "label": label,
                 })
                 return
 
@@ -2825,11 +2965,12 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/copilot":
+            t_start = time.time()
             client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "local").split(",")[0].strip()
             now_rl = time.time()
             with SYNC_LOCK:
                 recent_rl = [t for t in COPILOT_RATE[client_ip] if now_rl - t < 60.0]
-                if len(recent_rl) >= 25:
+                if len(recent_rl) >= 40:
                     self._send_json({"error": "Rate limit exceeded. Wait a moment."}, status=429)
                     return
                 recent_rl.append(now_rl)
@@ -2838,6 +2979,32 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             if not user_message:
                 self._send_json({"error": "Empty message"}, status=400)
                 return
+
+            ar_lang = _is_arabic(user_message)
+            voice_mode = bool(body.get("voiceMode", False))
+
+            def _reply_payload(reply_txt: str, acts: list, prop: list, dispatched: bool, ui_foc: str = "", mode_tag: str = "smart-nlu", offline_flag: bool = False):
+                clean_rep = str(reply_txt or "").strip()
+                if voice_mode:
+                    clean_rep = re.sub(r"[*_`#]+", "", clean_rep).strip()
+                    if len(clean_rep) > 210:
+                        first_sent = re.split(r"(?<!\d)\.(?!\d)|[!؟\n]", clean_rep)[0].strip()
+                        if len(first_sent) >= 12:
+                            clean_rep = first_sent + ("." if not first_sent.endswith((".", "!", "؟")) else "")
+                return {
+                    "reply": clean_rep,
+                    "actions": acts,
+                    "actionLabels": _build_action_labels(acts, ar_lang),
+                    "proposedActions": prop,
+                    "proposedLabels": _build_action_labels(prop, ar_lang),
+                    "serverDispatched": dispatched,
+                    "espOffline": offline_flag,
+                    "uiFocus": ui_foc,
+                    "suggestions": _build_smart_suggestions(user_message, acts, ui_foc, ar_lang, esp_connected),
+                    "mode": mode_tag,
+                    "latencyMs": int(round((time.time() - t_start) * 1000.0)),
+                    "brand": "HomeSaver AI",
+                }
 
             # Prefer authoritative server telemetry if live (20s window for Wi-Fi polling); coerce safely (C-05)
             client_tel = body.get("telemetry") if isinstance(body.get("telemetry"), dict) else {}
@@ -2873,14 +3040,10 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 blocked_actions = [a for a in blocked_actions if not _is_hardware_action(a)]
 
             if offline_blocked and not approved_actions:
-                self._send_json({
-                    "reply": fallback_reply(user_message, tel, [], blocked=[], offline_blocked=offline_blocked),
-                    "actions": [],
-                    "proposedActions": [],
-                    "serverDispatched": False,
-                    "espOffline": True,
-                    "brand": "HomeSaver AI",
-                })
+                self._send_json(_reply_payload(
+                    fallback_reply(user_message, tel, [], blocked=[], offline_blocked=offline_blocked),
+                    [], [], False, "", "fast-cmd", True,
+                ))
                 return
 
             def _dispatch_bridge(act_list) -> bool:
@@ -2905,18 +3068,13 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
 
             # Instant deterministic replies for Help Guide, Detailed Multi-Period Reports, and System Diagnostics
             if "UI:HELP_COMMANDS" in approved_actions:
-                self._send_json({
-                    "reply": _format_commands_help(_is_arabic(user_message)),
-                    "actions": approved_actions,
-                    "proposedActions": [],
-                    "serverDispatched": False,
-                    "brand": "HomeSaver AI",
-                })
+                self._send_json(_reply_payload(
+                    _format_commands_help(ar_lang), approved_actions, [], False, "", "smart-nlu", not esp_connected
+                ))
                 return
 
             if any(a in approved_actions for a in ("UI:REPORT_DETAILED", "UI:REPORT_WEEK", "UI:REPORT_MONTH", "UI:DIAGNOSTICS")):
                 dispatched = _dispatch_bridge(approved_actions)
-                ar_lang = _is_arabic(user_message)
                 period = "month" if "UI:REPORT_MONTH" in approved_actions else ("week" if "UI:REPORT_WEEK" in approved_actions else "day")
                 pstats = HISTORY_STORE.period_stats(period)
                 gas_pct = round(min(100.0, (tel["gas"] / max(1, tel["thresh"])) * 100.0), 1)
@@ -2927,26 +3085,23 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     subs = len(webpush_native.load_subscriptions())
                     if ar_lang:
                         diag_reply = (
-                            f"تشخيص نظام HomeSaver AI: "
-                            f"الاتصال {'متصل' if tel.get('connected') else 'غير متصل'} (آخر قراءة منذ {age if age is not None else '--'} ثانية)، "
-                            f"الحساسات: غاز ({tel['gasHealth']})، حرارة DHT11 ({tel['dhtHealth']})، إضاءة LDR ({tel['ldrHealth']}). "
-                            f"الأمان: الحماية والتشفير والـ Interlocks فعالة 100%، أجهزة متصلة حالياً: {peers}، مشتركي إشعارات الموبايل: {subs}، "
-                            f"قراءات اليوم المسجلة: {pstats['count']}. درجة الأمان الحالية: {tel['safetyScore']}%."
+                            f"**تشخيص نظام HomeSaver AI**\n"
+                            f"• الاتصال: **{'متصل' if tel.get('connected') else 'غير متصل'}** (آخر قراءة منذ {age if age is not None else '--'} ثانية)\n"
+                            f"• الحساسات: غاز **{tel['gasHealth']}** · حرارة DHT11 **{tel['dhtHealth']}** · إضاءة LDR **{tel['ldrHealth']}**\n"
+                            f"• الأمان: الحماية والتشفير والـ Interlocks فعالة 100% · {peers} جهاز متصل · {subs} مشترك إشعارات\n"
+                            f"• قراءات اليوم: **{pstats['count']}** · درجة الأمان الآن: **{tel['safetyScore']}%**"
                         )
                     else:
                         diag_reply = (
-                            f"HomeSaver AI Diagnostics: ESP32 {'Online' if tel.get('connected') else 'Offline'} (last packet {age if age is not None else '--'}s ago). "
-                            f"Sensors: Gas={tel['gasHealth']}, DHT11={tel['dhtHealth']}, LDR={tel['ldrHealth']}. "
-                            f"Security: Auth, WS Origin/Masking & Alarm Interlocks active, {peers} live peers, {subs} push subscribers, "
-                            f"{pstats['count']} samples today. Current Safety Score: {tel['safetyScore']}%."
+                            f"**HomeSaver AI Diagnostics**\n"
+                            f"• Connection: **{'Online' if tel.get('connected') else 'Offline'}** (last packet {age if age is not None else '--'}s ago)\n"
+                            f"• Sensors: Gas=**{tel['gasHealth']}** · DHT11=**{tel['dhtHealth']}** · LDR=**{tel['ldrHealth']}**\n"
+                            f"• Security: Auth, WS Origin/Masking & Alarm Interlocks active · {peers} peers · {subs} push subs\n"
+                            f"• Today's samples: **{pstats['count']}** · Safety Score: **{tel['safetyScore']}%**"
                         )
-                    self._send_json({
-                        "reply": diag_reply,
-                        "actions": approved_actions,
-                        "proposedActions": blocked_actions,
-                        "serverDispatched": dispatched,
-                        "brand": "HomeSaver AI",
-                    })
+                    self._send_json(_reply_payload(
+                        diag_reply, approved_actions, blocked_actions, dispatched, "safety", "smart-nlu", not esp_connected
+                    ))
                     return
 
                 period_lbl_ar = {"day": "اليوم", "week": "آخر 7 أيام", "month": "آخر 30 يوماً"}[period]
@@ -2954,46 +3109,36 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 clim_ar = f"{tel['tempC']:.1f}°C ورطوبة {int(tel['humidity'])}%" if tel["dhtOk"] else "حساس الحرارة غير متصل"
                 clim_en = f"{tel['tempC']:.1f} C / {int(tel['humidity'])}% RH" if tel["dhtOk"] else "DHT11 disconnected"
                 hist_ar = (
-                    f"سجل {period_lbl_ar}: {pstats['count']} قراءة، المتوسط {pstats['avg']} ADC (أدنى {pstats['min']} / أعلى {pstats['peak']} الساعة {pstats['peakTime']})، "
-                    f"متوسط درجة الأمان {pstats['avgScore']}%، الإنذارات: {pstats['alarms']}، التنبيهات المبكرة: {pstats['preAlarms']}، الأعطال: {pstats['faults']}."
+                    f"سجل {period_lbl_ar}: **{pstats['count']}** قراءة · متوسط **{pstats['avg']} ADC** (أدنى {pstats['min']} / أعلى {pstats['peak']} الساعة {pstats['peakTime']}) · أمان {pstats['avgScore']}% · إنذارات: {pstats['alarms']}."
                     if pstats["count"] else f"سجل {period_lbl_ar}: لا توجد قراءات مسجلة في هذه الفترة بعد."
                 )
                 hist_en = (
-                    f"{period_lbl_en} history: {pstats['count']} samples, avg {pstats['avg']} ADC (min {pstats['min']} / peak {pstats['peak']} at {pstats['peakTime']}), "
-                    f"avg safety score {pstats['avgScore']}%, alarms: {pstats['alarms']}, pre-alarms: {pstats['preAlarms']}, faults: {pstats['faults']}."
-                    if pstats["count"] else f"{period_lbl_en} history: no samples recorded in this period yet."
+                    f"{period_lbl_en}: **{pstats['count']}** samples · avg **{pstats['avg']} ADC** (min {pstats['min']} / peak {pstats['peak']} at {pstats['peakTime']}) · avg score {pstats['avgScore']}% · alarms: {pstats['alarms']}."
+                    if pstats["count"] else f"{period_lbl_en}: no samples recorded in this period yet."
                 )
                 if ar_lang:
                     rep_reply = (
-                        f"تقرير HomeSaver AI المفصل ({period_lbl_ar}): "
-                        f"الحالة الحالية {'إنذار نشط' if (tel['alarm'] or tel['emergency']) else ('تحذير حرارة مرتفعة' if tel['heatAlert'] else 'آمن ومستقر')} بدرجة أمان {tel['safetyScore']}%. "
-                        f"الغاز الآن: {tel['gas']} ADC ({gas_pct}% من حد الإنذار {tel['thresh']} ADC، مؤشر نسبي {tel['gasIndex']}، تقدير ~{tel['ppm']} ppm / {tel['lel']:.1f}% LEL، معدل التغير {tel['slope']:+.1f} ADC/s). "
-                        f"المناخ والإضاءة: {clim_ar}، الإضاءة {tel['lightPct']}% ({tel['lightState']}). "
-                        f"الأجهزة: المروحة {'شغالة' if tel.get('fanOn') else 'مطفية'} ({tel.get('fanMode', 'AUTO')})، الشباك {'مفتوح' if tel.get('windowOpen') else 'مقفول'} ({tel.get('windowMode', 'AUTO')})، البزر {'شغال' if tel.get('buzzerOn') else 'هادي'}. "
-                        f"صحة الحساسات: غاز {tel['gasHealth']}، حرارة {tel['dhtHealth']}، إضاءة {tel['ldrHealth']}. "
-                        f"{hist_ar}"
+                        f"**تقرير HomeSaver AI ({period_lbl_ar})**\n"
+                        f"• الحالة: **{'إنذار نشط' if (tel['alarm'] or tel['emergency']) else ('تحذير حرارة مرتفعة' if tel['heatAlert'] else 'آمن ومستقر')}** ({tel['safetyScore']}%)\n"
+                        f"• الغاز: **{tel['gas']} ADC** ({gas_pct}% من {tel['thresh']} · ~{tel['ppm']} ppm / {tel['lel']:.1f}% LEL)\n"
+                        f"• الجو والإضاءة: {clim_ar} · الإضاءة {tel['lightPct']}%\n"
+                        f"• الأجهزة: مروحة {'شغالة' if tel.get('fanOn') else 'مطفية'} ({tel.get('fanMode', 'AUTO')}) · شباك {'مفتوح' if tel.get('windowOpen') else 'مقفول'} ({tel.get('windowMode', 'AUTO')}) · بزر {'شغال' if tel.get('buzzerOn') else 'هادي'}\n"
+                        f"• {hist_ar}"
                     )
                 else:
                     rep_reply = (
-                        f"HomeSaver AI Detailed Report ({period_lbl_en}): "
-                        f"Status is {'ACTIVE ALARM' if (tel['alarm'] or tel['emergency']) else ('HIGH-TEMP WARNING' if tel['heatAlert'] else 'SAFE')} with {tel['safetyScore']}% Safety Score. "
-                        f"Gas: {tel['gas']} ADC ({gas_pct}% of {tel['thresh']} ADC threshold, Relative Index {tel['gasIndex']}, ~{tel['ppm']} ppm est., {tel['lel']:.1f}% LEL, slope {tel['slope']:+.1f} ADC/s). "
-                        f"Climate & Light: {clim_en}, Light {tel['lightPct']}% ({tel['lightState']}). "
-                        f"Actuators: Fan {'ON' if tel.get('fanOn') else 'OFF'} ({tel.get('fanMode', 'AUTO')}), Window {'OPEN' if tel.get('windowOpen') else 'CLOSED'} ({tel.get('windowMode', 'AUTO')}), Buzzer {'ON' if tel.get('buzzerOn') else 'OFF'}. "
-                        f"Sensor Health: Gas={tel['gasHealth']}, DHT11={tel['dhtHealth']}, LDR={tel['ldrHealth']}. "
-                        f"{hist_en}"
+                        f"**HomeSaver AI Report ({period_lbl_en})**\n"
+                        f"• Status: **{'ACTIVE ALARM' if (tel['alarm'] or tel['emergency']) else ('HIGH-TEMP WARNING' if tel['heatAlert'] else 'SAFE')}** ({tel['safetyScore']}%)\n"
+                        f"• Gas: **{tel['gas']} ADC** ({gas_pct}% of {tel['thresh']} · ~{tel['ppm']} ppm / {tel['lel']:.1f}% LEL)\n"
+                        f"• Climate & Light: {clim_en} · Light {tel['lightPct']}% ({tel['lightState']})\n"
+                        f"• Actuators: Fan {'ON' if tel.get('fanOn') else 'OFF'} ({tel.get('fanMode', 'AUTO')}) · Window {'OPEN' if tel.get('windowOpen') else 'CLOSED'} ({tel.get('windowMode', 'AUTO')}) · Buzzer {'ON' if tel.get('buzzerOn') else 'OFF'}\n"
+                        f"• {hist_en}"
                     )
-                self._send_json({
-                    "reply": rep_reply,
-                    "actions": approved_actions,
-                    "proposedActions": blocked_actions,
-                    "serverDispatched": dispatched,
-                    "brand": "HomeSaver AI",
-                })
+                self._send_json(_reply_payload(
+                    rep_reply, approved_actions, blocked_actions, dispatched, "gas", "smart-nlu", not esp_connected
+                ))
                 return
 
-            voice_mode = bool(body.get("voiceMode", False))
-            ar_lang = _is_arabic(user_message)
             hw_approved = [a for a in approved_actions if _is_hardware_action(a)]
             is_direct_cmd = bool(hw_approved) and len(user_message) <= 85 and not any(q in user_message.lower() for q in ("?", "؟", "ليه", "اشرح", "why", "explain"))
 
@@ -3018,20 +3163,14 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
 
             ui_focus = _detect_ui_focus(user_message, approved_actions)
 
-            # ULTRA-FAST PATH (<20ms): Direct hardware commands execute immediately with a crisp short reply!
+            # ULTRA-FAST PATH (<20ms): Direct hardware commands execute immediately with a crisp friendly reply!
             if is_direct_cmd:
                 dispatched = _dispatch_bridge(approved_actions)
                 act_str = _format_action_list(hw_approved, ar_lang)
-                short_reply = f"تم تنفيذ: {act_str}." if ar_lang else f"Done — {act_str}."
-                self._send_json({
-                    "reply": short_reply,
-                    "actions": approved_actions,
-                    "proposedActions": blocked_actions,
-                    "serverDispatched": dispatched,
-                    "espOffline": not esp_connected,
-                    "uiFocus": ui_focus,
-                    "brand": "HomeSaver AI",
-                })
+                short_reply = f"تم تنفيذ: **{act_str}** ✓" if ar_lang else f"Done ✓ **{act_str}**."
+                self._send_json(_reply_payload(
+                    short_reply, approved_actions, blocked_actions, dispatched, ui_focus, "fast-cmd", not esp_connected
+                ))
                 return
 
             use_cloud = has_cloud_llm()
@@ -3039,19 +3178,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             if not online:
                 dispatched = _dispatch_bridge(approved_actions)
                 reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
-                if voice_mode and len(reply) > 190:
-                    first_sent = re.split(r"(?<!\d)\.(?!\d)|[!؟\n]", reply)[0].strip()
-                    if len(first_sent) >= 14:
-                        reply = first_sent + ("." if not first_sent.endswith(".") else "")
-                self._send_json({
-                    "reply": reply,
-                    "actions": approved_actions,
-                    "proposedActions": blocked_actions,
-                    "serverDispatched": dispatched,
-                    "espOffline": not esp_connected,
-                    "uiFocus": ui_focus,
-                    "brand": "HomeSaver AI",
-                })
+                self._send_json(_reply_payload(
+                    reply, approved_actions, blocked_actions, dispatched, ui_focus, "smart-nlu", not esp_connected
+                ))
                 return
 
             # Strict numeric/enum telemetry summary (no untrusted raw strings -> prevents prompt injection)
@@ -3096,9 +3225,9 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             )
 
             brevity_rule = (
-                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, natural, friendly sentence (max 16 words) in the user's language — crisp enough to fit inside a small top bar."
+                "\n\nVOICE_PILL_MODE: Answer in ONE ultra-short, warm, natural sentence (max 18 words) in the user's language, with NO markdown stars or emojis."
                 if voice_mode else
-                "\n\nRESPONSE_STYLE: Be sharp, flexible, and directly on-target (1-2 sentences for quick queries; 2-4 clear sentences when explanation, comparison, or advice is asked)."
+                "\n\nRESPONSE_STYLE: Simple, warm, flexible, and beautiful! 1-2 short sentences for quick commands/questions; 2-4 concise clean lines with light **bold** highlights for explanations, comparisons, or advice. Answer ANY topic naturally and obey every safe request."
             )
             messages = [{"role": "system", "content": SYSTEM_PROMPT + brevity_rule + "\n\n" + telemetry_summary}]
             for h in history[-10:]:
@@ -3107,7 +3236,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             messages.append({"role": "user", "content": user_message[:800]})
 
             if use_cloud:
-                ok_chat, resp_data = cloud_llm_chat(messages, timeout=12.0)
+                ok_chat, resp_data = cloud_llm_chat(messages, timeout=10.0)
             else:
                 ok_chat, resp_data = ollama_request(
                     "POST",
@@ -3116,7 +3245,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                         "model": model,
                         "messages": messages,
                         "stream": False,
-                        "options": {"temperature": 0.3, "num_predict": 110 if voice_mode else 320},
+                        "options": {"temperature": 0.35, "num_predict": 110 if voice_mode else 380},
                     },
                     timeout=14.0,
                 )
@@ -3124,52 +3253,64 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             if not ok_chat:
                 dispatched = _dispatch_bridge(approved_actions)
                 reply = fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked)
-                self._send_json({
-                    "reply": reply,
-                    "actions": approved_actions,
-                    "proposedActions": blocked_actions,
-                    "serverDispatched": dispatched,
-                    "espOffline": not esp_connected,
-                    "uiFocus": ui_focus,
-                    "brand": "HomeSaver AI",
-                })
+                self._send_json(_reply_payload(
+                    reply, approved_actions, blocked_actions, dispatched, ui_focus, "smart-nlu", not esp_connected
+                ))
                 return
 
             text = str((resp_data.get("message") or {}).get("content") or "").strip()
             ai_raw_actions = re.findall(r"\[ACTION:([A-Z0-9_:]+)\]", text)
             clean_text = re.sub(r"\s*\[ACTION:[A-Z0-9_:]+\]", "", text).strip()
-            clean_text = re.sub(r"[*_`#]", "", clean_text).strip()
+            if voice_mode:
+                clean_text = re.sub(r"[*_`#]+", "", clean_text).strip()
 
-            # NEVER execute free LLM hardware tags directly — only propose them for user confirmation (C-05)
+            # Flexible, obedient LLM action execution WITH strict C-05 safety guards!
+            # - NEVER execute on pure questions or negated messages
+            # - NEVER execute hardware commands when ESP32 is offline
+            # - ALWAYS enforce vet_command(a, tel, confirmed=False) so active-alarm interlocks block unsafe ops
+            norm_u = _norm_ar(user_message)
+            can_obey_llm_action = (not _is_negated(norm_u)) and (not _is_question(norm_u))
+            allowed_ui_tags = {
+                "UI:EXPORT_CSV", "UI:PRINT_REPORT", "UI:OPEN_LOGS", "UI:OPEN_HUB",
+                "UI:OPEN_WEATHER", "UI:OPEN_HOME", "UI:OPEN_SETTINGS", "UI:OPEN_PHONE",
+                "UI:TEST_PHONE_ALERT", "UI:LANG_AR", "UI:LANG_EN",
+                "UI:WEB_BEEP_OFF", "UI:WEB_BEEP_ON", "UI:NEW_CHAT", "UI:HELP_COMMANDS",
+            }
             proposed = list(blocked_actions)
             for a in ai_raw_actions:
                 if a == "SHOW_CHART" and "SHOW_CHART" not in approved_actions:
                     approved_actions.append("SHOW_CHART")
+                elif a in allowed_ui_tags and can_obey_llm_action:
+                    if a not in approved_actions:
+                        approved_actions.append(a)
+                elif a == "SIM_GAS_LEAK" and can_obey_llm_action:
+                    if a not in approved_actions:
+                        approved_actions.append(a)
                 elif not esp_connected and _is_hardware_action(a):
                     continue
                 elif a in ("BUZZER:MUTE", "BUZZER:OFF") and ("BUZZER:OFF" in approved_actions or "BUZZER:MUTE" in approved_actions):
                     continue
-                elif a in ("BUZZER:OFF", "BUZZER:MUTE") and a not in approved_actions:
-                    vetted_buzz = vet_command(a, tel, confirmed=False)
-                    if vetted_buzz:
-                        approved_actions.append(vetted_buzz)
-                    elif "BUZZER:MUTE" not in approved_actions:
-                        approved_actions.append("BUZZER:MUTE")
                 elif a not in approved_actions and a not in proposed:
-                    # Only propose recognized allowlisted/guarded commands
-                    if vet_command(a, {}, confirmed=True):
+                    if can_obey_llm_action:
+                        vetted_ai = vet_command(a, tel, confirmed=False)
+                        if vetted_ai:
+                            approved_actions.append(vetted_ai)
+                        elif a == "BUZZER:OFF" and "BUZZER:MUTE" not in approved_actions:
+                            approved_actions.append("BUZZER:MUTE")
+                            proposed.append(a)
+                        elif vet_command(a, {}, confirmed=True):
+                            proposed.append(a)
+                    elif vet_command(a, {}, confirmed=True):
                         proposed.append(a)
 
+            # Recompute uiFocus if LLM picked an action that wasn't caught by regex
+            ui_focus = _detect_ui_focus(user_message, approved_actions) or ui_focus
+            mode_tag = "cloud" if use_cloud else "local-llm"
             dispatched = _dispatch_bridge(approved_actions)
-            self._send_json({
-                "reply": clean_text or fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked),
-                "actions": approved_actions,
-                "proposedActions": proposed,
-                "serverDispatched": dispatched,
-                "espOffline": not esp_connected,
-                "uiFocus": ui_focus,
-                "brand": "HomeSaver AI",
-            })
+            self._send_json(_reply_payload(
+                clean_text or fallback_reply(user_message, tel, approved_actions, blocked=blocked_actions, offline_blocked=offline_blocked),
+                approved_actions, proposed, dispatched, ui_focus, mode_tag, not esp_connected
+            ))
             return
 
         if path == "/api/tts":

@@ -754,6 +754,93 @@ class HomeSaverHardeningTests(unittest.TestCase):
         self.assertEqual(server.classify_weather_theme(3, False, 10.0, 14.0, 85.0), "night-cloudy")
         self.assertEqual(server.classify_weather_theme(61, False, 15.0, 22.0, 90.0), "night-rainy")
 
+    # --- Flexible Commands, Math/Unit Helpers, Obedient LLM Execution & Rich UX Payload ---
+    def test_27_flexible_commands_llm_obedience_and_ux_payload(self):
+        import nlu_engine
+
+        # 1) Expanded multi-clause Arabic conjunctions, open-all, percentage servo angles & UI navigation
+        self.assertEqual(server.infer_actions_from_text("شغل المروحة وقفل البزر"), ["FAN:ON", "BUZZER:OFF"])
+        self.assertEqual(server.infer_actions_from_text("افتح الشباك 50%"), ["SERVO:90"])
+        self.assertEqual(server.infer_actions_from_text("افتح كل حاجه"), ["FAN:ON", "WINDOW:OPEN"])
+        self.assertEqual(server.infer_actions_from_text("افتح الطقس"), ["UI:OPEN_WEATHER"])
+        self.assertEqual(server.infer_actions_from_text("افتح الاعدادات"), ["UI:OPEN_SETTINGS"])
+        self.assertEqual(server.infer_actions_from_text("ارجع للرئيسيه"), ["UI:OPEN_HOME"])
+
+        # 2) Safe math evaluator & unit conversions
+        self.assertEqual(nlu_engine.safe_eval_math("20% من 500"), 100.0)
+        self.assertEqual(nlu_engine.safe_eval_math("(12 + 8) * 3"), 60)
+        self.assertIn("86°F", nlu_engine.try_unit_conversion("convert 30 C to F", False))
+        self.assertIn("2000 متر", nlu_engine.try_unit_conversion("حول 2 كم لـ متر", True))
+
+        # 3) Rich UX payload fields returned on fast command
+        with server.SYNC_LOCK:
+            server.SHARED_STATE["updatedAt"] = 0.0
+            server.SHARED_STATE["telemetry"] = {}
+        st_fast, raw_fast = self._req("POST", "/api/copilot", {
+            "message": "شغل المروحة",
+            "telemetry": {"connected": True, "gas": 220, "thresh": 1500},
+        }, auth=True)
+        self.assertEqual(st_fast, 200)
+        df = json.loads(raw_fast)
+        self.assertEqual(df["mode"], "fast-cmd")
+        self.assertEqual(df["uiFocus"], "fan")
+        self.assertIn("FAN:ON", df["actionLabels"])
+        self.assertTrue(len(df["suggestions"]) >= 2)
+        self.assertIn("latencyMs", df)
+
+        # 4) Flexible LLM [ACTION:...] obeys when SAFE & NOT negated/questioned
+        with mock.patch.object(server, "has_cloud_llm", return_value=True), \
+             mock.patch.object(server, "cloud_llm_chat", return_value=(True, {
+                 "message": {"content": "تمام، فتحت الهواية نص فتحة وشغلت الشفاط! [ACTION:FAN:ON] [ACTION:SERVO:90]"}
+             })):
+            st_llm, raw_llm = self._req("POST", "/api/copilot", {
+                "message": "حاسس ان الهوا تقيل شوية في المكان",
+                "telemetry": {"connected": True, "gas": 300, "thresh": 1500, "alarm": False},
+            }, auth=True)
+            self.assertEqual(st_llm, 200)
+            dl = json.loads(raw_llm)
+            self.assertIn("FAN:ON", dl["actions"])
+            self.assertIn("SERVO:90", dl["actions"])
+            self.assertEqual(dl["proposedActions"], [])
+            self.assertEqual(dl["mode"], "cloud")
+
+        # 5) Active alarm STILL blocks guarded LLM actions (C-05 safety interlock preserved!)
+        with mock.patch.object(server, "has_cloud_llm", return_value=True), \
+             mock.patch.object(server, "cloud_llm_chat", return_value=(True, {
+                 "message": {"content": "تم [ACTION:FAN:OFF] [ACTION:WINDOW:CLOSE]"}
+             })):
+            st_blk, raw_blk = self._req("POST", "/api/copilot", {
+                "message": "اقفل الأجهزة دي",
+                "telemetry": {"connected": True, "gas": 2200, "thresh": 1500, "alarm": True},
+            }, auth=True)
+            self.assertEqual(st_blk, 200)
+            db = json.loads(raw_blk)
+            self.assertNotIn("FAN:OFF", db["actions"])
+            self.assertNotIn("WINDOW:CLOSE", db["actions"])
+            self.assertIn("FAN:OFF", db["proposedActions"])
+            self.assertIn("WINDOW:CLOSE", db["proposedActions"])
+
+        # 6) Negated message NEVER executes LLM hardware action
+        with mock.patch.object(server, "has_cloud_llm", return_value=True), \
+             mock.patch.object(server, "cloud_llm_chat", return_value=(True, {
+                 "message": {"content": "حاضر [ACTION:FAN:ON]"}
+             })):
+            st_neg, raw_neg = self._req("POST", "/api/copilot", {
+                "message": "متشغلش المروحة خالص",
+                "telemetry": {"connected": True, "gas": 300, "thresh": 1500, "alarm": False},
+            }, auth=True)
+            self.assertEqual(st_neg, 200)
+            dn = json.loads(raw_neg)
+            self.assertEqual(dn["actions"], [])
+
+        # 7) /api/ai/status exposes mode, provider, vocabCount
+        st_ai, raw_ai = self._req("GET", "/api/ai/status", auth=True)
+        self.assertEqual(st_ai, 200)
+        dai = json.loads(raw_ai)
+        self.assertIn("mode", dai)
+        self.assertIn("provider", dai)
+        self.assertGreaterEqual(dai["vocabCount"], 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

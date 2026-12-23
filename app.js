@@ -2381,41 +2381,166 @@ function renderSessions() {
   });
 }
 
+function formatAiMessageHtml(rawText) {
+  const safe = escapeHtml(String(rawText || ""));
+  const lines = safe.split(/\n+/);
+  return lines
+    .map((line) => {
+      let l = line
+        .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`\n]+)`/g, "<code>$1</code>");
+      if (/^\s*[•\-]\s+/.test(l)) {
+        return `<div class="msg-bullet">${l}</div>`;
+      }
+      return `<div>${l}</div>`;
+    })
+    .join("");
+}
+
+function humanizeActionLabel(act, serverLabels, isAr) {
+  if (serverLabels && typeof serverLabels === "object" && serverLabels[act]) {
+    return serverLabels[act];
+  }
+  const a = String(act || "");
+  if (a.startsWith("SERVO:")) {
+    const deg = a.split(":")[1];
+    return isAr ? `تحريك الشباك ${deg}°` : `Window to ${deg}°`;
+  }
+  if (a.startsWith("THRESH:")) {
+    const val = a.split(":")[1];
+    return isAr ? `حد الغاز ${val} ADC` : `Threshold ${val} ADC`;
+  }
+  const arMap = {
+    "FAN:ON": "تشغيل المروحة", "FAN:OFF": "إيقاف المروحة", "FAN:AUTO": "المروحة أوتو", "TEST_FAN": "اختبار المروحة",
+    "WINDOW:OPEN": "فتح الشباك", "WINDOW:CLOSE": "قفل الشباك", "WINDOW:AUTO": "الشباك أوتو", "TEST_SERVO": "اختبار الشباك",
+    "BUZZER:ON": "تشغيل البزر", "BUZZER:OFF": "إيقاف البزر", "BUZZER:MUTE": "كتم البزر 30 ث", "TEST_BUZZER": "اختبار البزر",
+    "HARDWARE_TEST": "اختبار الأجهزة", "EMERGENCY:ON": "وضع الطوارئ", "EMERGENCY:OFF": "إلغاء الطوارئ",
+    "ACK_ALARM": "تأكيد الإنذار", "CALIBRATE": "معايرة الحساس", "RESET": "إعادة ضبط",
+    "RELAY:FLIP": "عكس الريلاي", "RELAY:LOW": "ريلاي Low", "RELAY:HIGH": "ريلاي High",
+    "SIM_GAS_LEAK": "محاكاة تسريب", "UI:EXPORT_CSV": "تصدير CSV", "UI:PRINT_REPORT": "طباعة التقرير",
+    "UI:OPEN_LOGS": "صفحة السجلات", "UI:OPEN_HUB": "لوحة التحكم", "UI:OPEN_WEATHER": "الطقس الأسبوعي",
+    "UI:OPEN_HOME": "الرئيسية", "UI:OPEN_SETTINGS": "الإعدادات", "UI:OPEN_PHONE": "ربط الموبايل",
+    "UI:TEST_PHONE_ALERT": "تنبيه تجريبي", "UI:LANG_AR": "الصوت عربي", "UI:LANG_EN": "الصوت إنجليزي",
+  };
+  const enMap = {
+    "FAN:ON": "Fan ON", "FAN:OFF": "Fan OFF", "FAN:AUTO": "Fan AUTO", "TEST_FAN": "Test fan",
+    "WINDOW:OPEN": "Window OPEN", "WINDOW:CLOSE": "Window CLOSED", "WINDOW:AUTO": "Window AUTO", "TEST_SERVO": "Test window",
+    "BUZZER:ON": "Buzzer ON", "BUZZER:OFF": "Buzzer OFF", "BUZZER:MUTE": "Buzzer muted", "TEST_BUZZER": "Test buzzer",
+    "HARDWARE_TEST": "Full test", "EMERGENCY:ON": "Emergency ON", "EMERGENCY:OFF": "Emergency OFF",
+    "ACK_ALARM": "Alarm acknowledged", "CALIBRATE": "Calibrate sensor", "RESET": "System reset",
+    "RELAY:FLIP": "Flip relay", "RELAY:LOW": "Relay LOW", "RELAY:HIGH": "Relay HIGH",
+    "SIM_GAS_LEAK": "Demo gas leak", "UI:EXPORT_CSV": "Export CSV", "UI:PRINT_REPORT": "Print report",
+    "UI:OPEN_LOGS": "Open Logs", "UI:OPEN_HUB": "Open Hub", "UI:OPEN_WEATHER": "Open Weather",
+    "UI:OPEN_HOME": "Open Home", "UI:OPEN_SETTINGS": "Open Settings", "UI:OPEN_PHONE": "Phone Link",
+    "UI:TEST_PHONE_ALERT": "Test phone alert", "UI:LANG_AR": "Voice AR", "UI:LANG_EN": "Voice EN",
+  };
+  return (isAr ? arMap[a] : enMap[a]) || a;
+}
+
 function renderActiveChat() {
   const box = $("chatBox");
   const sess = getActiveSession();
   if (!box || !sess) return;
   updateNewSessionBtnState();
   box.innerHTML = "";
-  sess.messages.forEach((m) => {
+  const isDefaultAr = (callState.lang || "ar-EG").startsWith("ar");
+
+  if (!sessionHasUserMessage(sess)) {
+    const welcome = document.createElement("div");
+    welcome.className = "ai-welcome-card";
+    welcome.dir = isDefaultAr ? "rtl" : "ltr";
+    const starters = isDefaultAr
+      ? [
+          ["🏠", "طمني على البيت", "طمني على البيت دلوقتي"],
+          ["🌬️", "هوي البيت كله", "هوي البيت"],
+          ["🌡️", "حرارة البيت والطقس", "قارن بين حرارة البيت جوه والطقس برا"],
+          ["📊", "تقرير اليوم بالرسم", "تقرير النهاردة بالرسم البياني"],
+        ]
+      : [
+          ["🏠", "Check home safety", "How is my home safety right now?"],
+          ["🌬️", "Ventilate house", "Ventilate the house"],
+          ["🌡️", "Indoor vs outdoor", "Compare indoor room temp and outside weather"],
+          ["📊", "Today's report", "Show me today's report with chart"],
+        ];
+    welcome.innerHTML = `
+      <div class="ai-welcome-title">${isDefaultAr ? `أهلاً ${escapeHtml(getUserName())}! أنا جاهز أساعدك ✨` : `Hi ${escapeHtml(getUserName())}! Ready when you are ✨`}</div>
+      <div class="ai-welcome-sub">${isDefaultAr ? "ابعتلي أي أمر بالعامية أو الفرانكو أو الإنجليزي — أو اسألني في أي حاجة!" : "Send any command, ask about your home or weather, run math/conversions, or chat naturally!"}</div>
+      <div class="ai-starter-grid">
+        ${starters.map(([ic, lbl, prompt]) => `<button type="button" class="ai-starter-btn" data-prompt="${escapeHtml(prompt)}"><span>${ic}</span><span>${escapeHtml(lbl)}</span></button>`).join("")}
+      </div>
+    `;
+    welcome.querySelectorAll(".ai-starter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => queryCopilot(btn.dataset.prompt, false));
+    });
+    box.appendChild(welcome);
+    return;
+  }
+
+  sess.messages.forEach((m, idx) => {
+    const isLastMsg = idx === sess.messages.length - 1;
     const div = document.createElement("div");
     const isAr = /[\u0600-\u06FF]/.test(m.content || "");
     div.lang = isAr ? "ar" : "en";
     div.dir = isAr ? "rtl" : "ltr";
     div.className = "msg " + (m.role === "user" ? "user" : "ai");
     if (m.role === "assistant") {
+      const modeLabel = m.mode === "cloud" ? "✦ Cloud" : (m.mode === "fast-cmd" ? "⚡ Fast" : (m.mode === "local-llm" ? "Local AI" : "Smart"));
+      const modeCls = m.mode === "cloud" ? "cloud" : (m.mode === "fast-cmd" ? "fast" : "");
+      const latTxt = typeof m.latencyMs === "number" && m.latencyMs >= 0 ? ` · ${m.latencyMs}ms` : "";
       const hwActs = (m.actions || []).filter((a) => a !== "SHOW_CHART" && !a.startsWith("UI:HELP") && !a.startsWith("UI:REPORT") && a !== "UI:DIAGNOSTICS");
-      const pills = hwActs.map((a) => `<span class="action-pill">${escapeHtml(a)}</span>`).join("");
-      div.innerHTML = `<div class="msg-meta"><span class="ai-water-orb sm"></span><span>HomeSaver AI</span></div><div>${escapeHtml(m.content)}</div>${pills ? `<div>${pills}</div>` : ""}`;
+      const pillsHtml = hwActs.length
+        ? `<div class="action-pills-wrap">${hwActs.map((a) => `<span class="action-pill">✓ ${escapeHtml(humanizeActionLabel(a, m.actionLabels, isAr))}</span>`).join("")}</div>`
+        : "";
+
+      div.innerHTML = `
+        <div class="msg-meta">
+          <div class="msg-meta-left">
+            <span class="ai-water-orb sm"></span>
+            <span>HomeSaver AI</span>
+            <span class="msg-badge ${modeCls}">${escapeHtml(modeLabel + latTxt)}</span>
+          </div>
+          <div class="msg-meta-right">
+            <button type="button" class="msg-tool-btn speak-btn" title="${isAr ? "اسمع الرد" : "Listen"}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            </button>
+            <button type="button" class="msg-tool-btn copy-btn" title="${isAr ? "نسخ الرد" : "Copy"}">
+              <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="msg-body">${formatAiMessageHtml(m.content)}</div>
+        ${pillsHtml}
+      `;
+      const spk = div.querySelector(".speak-btn");
+      if (spk) spk.addEventListener("click", () => speakHuman(String(m.content || "").replace(/[*_`#]+/g, "")));
+      const cpy = div.querySelector(".copy-btn");
+      if (cpy) cpy.addEventListener("click", () => {
+        try {
+          navigator.clipboard.writeText(String(m.content || "").replace(/[*_`#]+/g, ""));
+          cpy.style.color = "#0f6b47";
+          setTimeout(() => { cpy.style.color = ""; }, 900);
+        } catch (_) {}
+      });
+
       if (Array.isArray(m.proposedActions) && m.proposedActions.length) {
         const wrap = document.createElement("div");
-        wrap.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;";
+        wrap.className = "action-pills-wrap";
         m.proposedActions.forEach((cmd) => {
+          const niceLbl = humanizeActionLabel(cmd, m.proposedLabels, isAr);
           const b = document.createElement("button");
           b.type = "button";
-          b.className = "action-pill";
-          b.style.cssText = "cursor:pointer;border:1px solid #d97706;background:#fef3c7;color:#92400e;font-weight:700;";
-          b.textContent = `Confirm: ${cmd}`;
+          b.className = "action-pill confirm";
+          b.textContent = isAr ? `تأكيد: ${niceLbl}` : `Confirm: ${niceLbl}`;
           b.onclick = async () => {
             b.disabled = true;
-            b.textContent = `Sending: ${cmd}...`;
+            b.textContent = isAr ? `جارٍ التنفيذ...` : `Sending...`;
             try {
               await sendCommand(`CONFIRM:${cmd}`);
-              b.textContent = `Sent: ${cmd}`;
+              b.textContent = `✓ ${niceLbl}`;
               b.style.cssText = "cursor:default;border:1px solid #059669;background:#d1fae5;color:#065f46;font-weight:700;";
             } catch (_) {
               b.disabled = false;
-              b.textContent = `Retry: ${cmd}`;
+              b.textContent = isAr ? `إعادة المحاولة: ${niceLbl}` : `Retry: ${niceLbl}`;
             }
           };
           wrap.appendChild(b);
@@ -2447,6 +2572,19 @@ function renderActiveChat() {
         div.appendChild(card);
         requestAnimationFrame(() => drawChatChartCanvas(card.querySelector("canvas"), cd));
       }
+      if (isLastMsg && Array.isArray(m.suggestions) && m.suggestions.length) {
+        const sRow = document.createElement("div");
+        sRow.className = "ai-followup-row";
+        m.suggestions.slice(0, 4).forEach((sTxt) => {
+          const cb = document.createElement("button");
+          cb.type = "button";
+          cb.className = "ai-followup-chip";
+          cb.textContent = sTxt;
+          cb.addEventListener("click", () => queryCopilot(sTxt, false));
+          sRow.appendChild(cb);
+        });
+        div.appendChild(sRow);
+      }
     } else {
       div.textContent = m.content;
     }
@@ -2467,16 +2605,42 @@ function setAiWindowMode(mode) {
 
 /* ==================== AI BACKEND + INSTANT FALLBACK ==================== */
 async function checkAiStatus() {
+  let metaText = "Smart NLU • Ready";
+  let dotCls = "dot online";
+  let tip = "";
   try {
     const res = await apiFetch("/api/ai/status");
     const data = await res.json();
     state.aiOnline = Boolean(data.online);
+    if (data.cloudConfigured && data.cloudReady) {
+      metaText = "Cloud AI • Ultra Fast";
+      dotCls = "dot online";
+    } else if (data.cloudConfigured && data.cloudError) {
+      metaText = "Smart NLU • Cloud fallback";
+      dotCls = "dot warn";
+      tip = `Cloud LLM issue: ${data.cloudError}`;
+    } else if (data.cloudConfigured) {
+      metaText = "Cloud AI • Ready";
+      dotCls = "dot online";
+    } else if (data.mode === "local-llm") {
+      metaText = `Local AI • ${data.model || "Ready"}`;
+      dotCls = "dot online";
+    } else {
+      const vc = data.vocabCount ? ` (${data.vocabCount}+ words)` : "";
+      metaText = `Smart NLU • Instant${vc}`;
+      dotCls = "dot online";
+    }
   } catch (_) {
     state.aiOnline = false;
+    metaText = "Offline Smart Mode";
+    dotCls = "dot warn";
   }
-  $("aiDot").className = "dot " + (state.aiOnline ? "online" : "warn");
-  $("aiStatusText").textContent = "HomeSaver AI";
-  $("aiWindowStatusMeta").textContent = state.aiOnline ? "Smart Safety Brain • Online" : "Smart Safety Brain • Ready";
+  if ($("aiDot")) $("aiDot").className = dotCls;
+  if ($("aiStatusText")) $("aiStatusText").textContent = "HomeSaver AI";
+  if ($("aiWindowStatusMeta")) {
+    $("aiWindowStatusMeta").textContent = metaText;
+    $("aiWindowStatusMeta").title = tip;
+  }
 }
 
 function buildTelemetryPayload() {
@@ -2521,12 +2685,16 @@ function buildTelemetryPayload() {
 }
 
 function localSmartFallback(userMsg) {
-  const raw = String(userMsg || "");
+  const arDigits = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9" };
+  const raw = String(userMsg || "").replace(/[٠-٩]/g, (d) => arDigits[d] || d);
   const ar = /[\u0600-\u06FF]/.test(raw);
   const full = raw.toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
-    .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ئ/g, "ي").replace(/ؤ/g, "و");
-  const clauses = full.split(/(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|تقفل|سكر|وقف|خلي|اعمل|هات|جيب|وريني|عايز|ابعت|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر)))/);
+    .replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ئ/g, "ي").replace(/ؤ/g, "و")
+    .replace(/\b(?:shaghal|shghal)\b/g, "شغل").replace(/\b(?:efta7|eftah)\b/g, "افتح")
+    .replace(/\b(?:2efel|efel|eqfel|etfi|tfi)\b/g, "اقفل").replace(/\b(?:marwa7a|marwaha|shafat)\b/g, "مروحه")
+    .replace(/\b(?:shobak|shbak|servo)\b/g, "شباك").replace(/\b(?:bazar|bazr|bezer)\b/g, "بزر");
+  const clauses = full.split(/(?:,|،|;|\band\b|\bthen\b|\balso\b|\bوكمان\b|\bكمان\b|\bوبعدين\b|\bثم\b|\s+و(?=(?:شغل|تشغل|ولع|افصل|تفصل|اطفي|طفي|تطفي|افتح|تفتح|اقفل|قفل|تقفل|سكر|وقف|خلي|اعمل|هات|جيب|وريني|عايز|ابعت|اختبر|جرب|عاير|رجع|اكتم|اسكت|الغي|زود|ارفع|قلل|نزل|اطبع|صدر|لف|هوي)))/);
   const actions = [];
 
   const parseClause = (m) => {
@@ -2539,7 +2707,6 @@ function localSmartFallback(userMsg) {
     if (/chart|graph|stat|history|today|report|summary|percentage|رسم|احصاييات|احصايات|النهارده|تقرير|تقارير|ملخص|نسب|نسبه|النسب|سجل/.test(t)) {
       actions.push("SHOW_CHART");
     }
-    // Allow polite command requests even if ending in ? / ؟
     const isPolite = /^(?:can you|could you|would you|please|ممكن|تقدر|ينفع|لو سمحت|من فضلك|يا ريت|ياريت|عايزك|عاوزك)\b/.test(t)
       && !/\b(?:explain|tell me about|تشرح|تحكيلي|تقولي عن)\b/.test(t);
     if (!isPolite && (/[?؟]$/.test(t) || /^(is |are |what |how |why |tell me |check |هل |ايه |ما |في )/.test(t))) return;
@@ -2549,6 +2716,10 @@ function localSmartFallback(userMsg) {
     if (/print report|اطبع التقرير|طباعه التقرير/.test(t)) actions.push("UI:PRINT_REPORT");
     if (/open logs|open history|افتح السجل|افتح السجلات/.test(t)) actions.push("UI:OPEN_LOGS");
     if (/open hub|open controls|افتح لوحه التحكم/.test(t)) actions.push("UI:OPEN_HUB");
+    if (/open weather|افتح الطقس|توقعات الاسبوع/.test(t)) actions.push("UI:OPEN_WEATHER");
+    if (/open home|ارجع للرييسيه|الرييسيه/.test(t)) actions.push("UI:OPEN_HOME");
+    if (/open settings|افتح الاعدادات/.test(t)) actions.push("UI:OPEN_SETTINGS");
+    if (/phone settings|link phone|ربط الموبايل/.test(t)) actions.push("UI:OPEN_PHONE");
     if (/test phone alert|test push|جرب تنبيه الموبايل|ابعت اشعار تجريبي/.test(t)) actions.push("UI:TEST_PHONE_ALERT");
 
     if (/\b(reset|restart|back to normal)\b|ريست|اعاده ضبط|رجع النظام|وقف الاختبار|اقفل التست|الغي الانذار|الغي الانزار/.test(t)) actions.push("RESET");
@@ -2556,7 +2727,7 @@ function localSmartFallback(userMsg) {
     if (/\b(simulate|gas leak test|demo leak)\b|محاكاه|تست غاز|جرب تسريب|نظام التست|اختبار السيستم/.test(t)) {
       actions.push(/\b(stop|off|cancel)\b|وقف|اقفل|اطفي|الغي/.test(t) ? "RESET" : "SIM_GAS_LEAK");
     }
-    if (/ventilate|air out|vent everything|هوي البيت|هوي الشقه|هوي المكان|تهويه كامله/.test(t)) { actions.push("FAN:ON", "WINDOW:OPEN"); }
+    if (/ventilate|air out|vent everything|هوي البيت|هوي الشقه|هوي المكان|تهويه كامله|افتح كل حاجه|شغل كل حاجه/.test(t)) { actions.push("FAN:ON", "WINDOW:OPEN"); }
     if (/close everything|turn everything off|shut everything|اقفل كل حاجه|اطفي كل حاجه|وقف كل حاجه/.test(t)) { actions.push("FAN:OFF", "WINDOW:CLOSE", "BUZZER:OFF"); }
     if (/all auto|everything auto|خلي كله اوتو|خلي كل حاجه اوتو|خلي كله تلقايي/.test(t)) { actions.push("FAN:AUTO", "WINDOW:AUTO"); }
     if (/\b(emergency|evacuate|lockdown)\b|طواري/.test(t)) {
@@ -2573,18 +2744,20 @@ function localSmartFallback(userMsg) {
     if (/full test|hardware test|full check|test all|اختبار كامل|تست كامل/.test(t)) actions.push("HARDWARE_TEST");
 
     if (/window|servo|shutter|شباك|نافذه|هوايه|سيرفو|شاتر/.test(t)) {
-      actions.push(/test|تست|جرب/.test(t) ? "TEST_SERVO" : /close|shut|off|اقفل|تقفل|سكر|قفل|مقفول/.test(t) ? "WINDOW:CLOSE" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "WINDOW:AUTO" : "WINDOW:OPEN");
+      const pctM = t.match(/(\d{1,3})\s*(?:%|في الميه)/);
+      const angM = t.match(/(?<!\d)(\d{1,3})\s*(?:deg|°|درجه)?(?!\d)/);
+      if (/نص/.test(t)) actions.push("SERVO:90");
+      else if (/ربع/.test(t)) actions.push("SERVO:45");
+      else if (/للاخر|كامله|علي الاخر/.test(t)) actions.push("SERVO:180");
+      else if (pctM) actions.push(`SERVO:${Math.round(Math.max(0, Math.min(100, parseInt(pctM[1], 10))) * 1.8)}`);
+      else if (angM && parseInt(angM[1], 10) <= 180) actions.push(`SERVO:${parseInt(angM[1], 10)}`);
+      else actions.push(/test|تست|جرب/.test(t) ? "TEST_SERVO" : /close|shut|off|اقفل|تقفل|سكر|قفل|مقفول/.test(t) ? "WINDOW:CLOSE" : /auto|اوتو|تلقايي|اوتوماتيك/.test(t) ? "WINDOW:AUTO" : "WINDOW:OPEN");
     }
     if (/buzzer|buzz|beep|siren|بازر|بازار|بزر|بزار|جرس|صفاره|سارينه|سرينه|الصوت/.test(t)) {
-      if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) {
-        actions.push("BUZZER:MUTE");
-      } else if (/off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|توقف|اقفل|تقفل|اقفله|اطفيه|طفيه|وقفه/.test(t)) {
-        actions.push("BUZZER:OFF");
-      } else if (/test|تست|جرب/.test(t)) {
-        actions.push("TEST_BUZZER");
-      } else {
-        actions.push("BUZZER:ON");
-      }
+      if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) actions.push("BUZZER:MUTE");
+      else if (/off|stop|افصل|تفصل|اطفي|طفي|تطفي|وقف|توقف|اقفل|تقفل|اقفله|اطفيه|طفيه|وقفه/.test(t)) actions.push("BUZZER:OFF");
+      else if (/test|تست|جرب/.test(t)) actions.push("TEST_BUZZER");
+      else actions.push("BUZZER:ON");
     } else if (/mute|silence|quiet|اسكت|اكتم|سكت/.test(t)) {
       actions.push("BUZZER:MUTE");
     } else if (/\b(turn it off|stop it|shut it off)\b|اقفله|اطفيه|طفيه|وقفه|افصله/.test(t)) {
@@ -2613,7 +2786,6 @@ function localSmartFallback(userMsg) {
   clauses.forEach(parseClause);
   const uniqActions = Array.from(new Set(actions));
   const m = full;
-
   const live = isLiveSource();
   const st = computeTodayStats();
 
@@ -2621,84 +2793,67 @@ function localSmartFallback(userMsg) {
     return {
       actions: uniqActions,
       reply: ar
-        ? "أقدر أنفذ: شغل/اقفل/اسكت البزر، شغل/اقفل/أوتو المروحة، افتح/اقفل/أوتو الشباك، هوي البيت، اقفل كل حاجة، وضع النوم/المطبخ/خارج البيت/العادي، تغيير حد الغاز، معايرة، اختبار كامل، وتقرير النهاردة بالرسم البياني."
-        : "I can execute: buzzer on/off/mute, fan on/off/auto, window open/close/auto, ventilate house, close everything, sleep/kitchen/away/normal modes, threshold adjustments, calibrate, hardware test, and today's report with chart.",
+        ? "أقدر أنفذ فوراً: **شغّل/اقفل/أوتو المروحة**، **افتح/اقفل الشباك بأي زاوية 0–180° أو %**، **شغّل/اقفل/اسكت البزر**، **هوي البيت**، **أوضاع النوم والمطبخ والسفر**، **تغيير حد الغاز والمعايرة**، **تقرير اليوم بالرسم**، والطقس وحسابات سريعة!"
+        : "I can execute: **Fan on/off/auto**, **Window 0–180° or %**, **Buzzer on/off/mute**, **Ventilate house**, **Sleep/Kitchen/Away modes**, **Thresholds & Calibrate**, **Reports & Charts**, live weather & quick math!",
     };
   }
-
   if (uniqActions.includes("SIM_GAS_LEAK")) {
     return {
       actions: uniqActions,
-      reply: ar
-        ? "تم تشغيل اختبار تسريب الغاز التجريبي (TEST MODE) على لوحة التحكم فقط."
-        : "Demo gas leak simulation (TEST MODE) started locally on the dashboard.",
+      reply: ar ? "تم تشغيل **محاكاة تسريب الغاز** (TEST MODE) محلياً." : "Started **demo gas leak simulation** (TEST MODE).",
     };
   }
-
   if (uniqActions.includes("SHOW_CHART")) {
     return {
       actions: uniqActions,
       reply: ar
-        ? (st.count ? `ملخص اليوم: ${st.count} قراءة، المتوسط ${st.avg} ADC، أعلى قمة ${st.peak} ADC الساعة ${st.peakTime} (${st.alarms} إنذار).` : "لا توجد قراءات مسجلة اليوم بعد.")
-        : (st.count ? `Today's stats: ${st.count} samples, average ${st.avg} ADC, peak ${st.peak} ADC at ${st.peakTime} (${st.alarms} alarms).` : "No readings recorded today yet."),
+        ? (st.count ? `ملخص اليوم: **${st.count}** قراءة · متوسط **${st.avg} ADC** · أعلى قمة **${st.peak} ADC** الساعة ${st.peakTime} (${st.alarms} إنذار).` : "لا توجد قراءات مسجلة اليوم بعد.")
+        : (st.count ? `Today: **${st.count}** samples · avg **${st.avg} ADC** · peak **${st.peak} ADC** at ${st.peakTime} (${st.alarms} alarms).` : "No readings recorded today yet."),
     };
   }
-
   const hw = uniqActions.filter((a) => a !== "SHOW_CHART");
   const hwOnly = hw.filter((a) => !a.startsWith("UI:") && a !== "ACK_ALARM" && a !== "SIM_GAS_LEAK");
   if (hwOnly.length && !live) {
+    const nice = hwOnly.map((a) => humanizeActionLabel(a, null, ar)).join(ar ? " و" : ", ");
     return {
       actions: uniqActions.filter((a) => !hwOnly.includes(a)),
       reply: ar
-        ? `الـ ESP32 غير متصل حالياً، فمش هقدر أنفذ (${hwOnly.join("، ")}). وصّله بالبلوتوث أو الـ USB من صفحة Settings & Hub (أو فعّل Demo Sim للتجربة).`
-        : `Your ESP32 is not connected right now, so I can't execute (${hwOnly.join(", ")}). Connect via Bluetooth or USB in Settings & Hub (or enable Demo Sim to test).`,
+        ? `الـ ESP32 غير متصل حالياً، فمش هقدر أنفذ (**${nice}**). وصّله من الإعدادات أو فعّل Demo Sim.`
+        : `ESP32 is offline, so I can't run (**${nice}**). Connect it in Settings or enable Demo Sim.`,
     };
   }
   if (hw.length) {
+    const nice = hw.map((a) => humanizeActionLabel(a, null, ar)).join(ar ? " و" : ", ");
+    return { actions: uniqActions, reply: ar ? `تم تنفيذ: **${nice}** ✓` : `Done ✓ **${nice}**.` };
+  }
+  const dt = new Date();
+  if (/what time|time is it|الساعه كام|الوقت كام/.test(m)) {
+    const tm = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return { actions: [], reply: ar ? `الساعة دلوقتي **${tm}**.` : `It's **${tm}**.` };
+  }
+  if (/weather|forecast|wind|pressure|aqi|outside|outdoor|الطقس|طقس|برا|بره/.test(m) && state.weather && state.weather.available) {
+    const wx = state.weather;
     return {
-      actions: uniqActions,
-      reply: ar ? `تم تنفيذ ${hw.join("، ")} فوراً على السيستم.` : `Done, I executed ${hw.join(", ")} on your HomeSaver system.`,
+      actions: [],
+      reply: ar ? `الطقس في ${wx.city}: **${wx.tempC}°C** (${wx.conditionAr})، رياح ${wx.windKmh} كم/س.` : `In ${wx.city}: **${wx.tempC}°C** (${wx.conditionEn}), wind ${wx.windKmh} km/h.`,
     };
   }
-
-  if (/weather|forecast|wind|pressure|aqi|air quality|outside|outdoor|morning|briefing|الطقس|طقس|الجو|الرياح|رياح|الهواء|الضغط|جوده الهواء|برا|بره|صباح|مساء|ازيك|عامل ايه|اخبار البيت/.test(m)) {
-    const wx = state.weather;
-    const gr = state.weatherGreeting;
-    if (wx && wx.available) {
-      return {
-        actions: uniqActions,
-        reply: ar
-          ? `${gr?.titleAr || getTimeAwareGreeting(true)} ${gr?.shortAr || `الطقس ${wx.conditionAr} ${wx.tempC}°C، الرياح ${wx.windKmh} كم/س، الضغط ${wx.pressureHpa} hPa.`}`
-          : `${gr?.titleEn || getTimeAwareGreeting(false)} ${gr?.shortEn || `${wx.conditionEn} ${wx.tempC}°C, wind ${wx.windKmh} km/h, pressure ${wx.pressureHpa} hPa.`}`,
-      };
-    }
-  }
-
-  if (live && /temp|heat|hot|humid|climate|dht|حراره|الجو|رطوبه/.test(m)) {
+  if (live && /temp|heat|hot|humid|climate|dht|حراره|رطوبه/.test(m)) {
     return {
       actions: [],
       reply: state.dhtOk
-        ? (ar ? `درجة الحرارة الآن ${Number(state.tempC).toFixed(1)}°C ونسبة الرطوبة ${Math.round(state.humidity)}%.` : `Room temperature is ${Number(state.tempC).toFixed(1)} C with ${Math.round(state.humidity)}% humidity.`)
-        : (ar ? "حساس الحرارة DHT11 غير متصل على GPIO 14." : "DHT11 on GPIO 14 is not responding."),
+        ? (ar ? `درجة الحرارة جوه البيت **${Number(state.tempC).toFixed(1)}°C** والرطوبة **${Math.round(state.humidity)}%**.` : `Indoor temp is **${Number(state.tempC).toFixed(1)}°C** with **${Math.round(state.humidity)}%** humidity.`)
+        : (ar ? "حساس الحرارة جوه البيت (DHT11) غير متصل حالياً." : "Indoor DHT11 sensor is currently offline."),
     };
   }
-
-  if (live && /light|bright|dark|dim|ldr|اضاءه|نور|ضلمه/.test(m)) {
-    return {
-      actions: [],
-      reply: state.ldrHealth === "OK"
-        ? (ar ? `نسبة الإضاءة الآن ${Math.round(state.lightPct)}% (${state.lightState}).` : `Ambient light is ${Math.round(state.lightPct)}% (${state.lightState}).`)
-        : (ar ? "حساس الإضاءة LDR غير متصل على GPIO 35." : "LDR on GPIO 35 appears disconnected."),
-    };
+  if (/hello|hi|hey|اهلا|مرحبا|ازيك|عامل ايه/.test(m)) {
+    return { actions: [], reply: ar ? "أهلاً بيك! قولي أعملك إيه؟" : "Hey! What can I do for you?" };
   }
-
   return {
     actions: [],
-    reply: live
-      ? (ar
-        ? `البيت الآن: الغاز ${Math.round(state.gas)} ADC (${state.ppm} ppm)، الحرارة ${state.dhtOk ? Number(state.tempC).toFixed(1) + "°C" : "غير متصل"}، الرطوبة ${Math.round(state.humidity)}%، الإضاءة ${Math.round(state.lightPct)}%، المروحة ${state.fanOn ? "شغالة" : "مطفية"}، الشباك ${state.windowOpen ? "مفتوح" : "مقفول"}.`
-        : `Gas is ${Math.round(state.gas)} ADC (${state.ppm} ppm), temp is ${state.dhtOk ? Number(state.tempC).toFixed(1) + " C" : "offline"}, light is ${Math.round(state.lightPct)}% (${state.lightState}), fan is ${state.fanOn ? "on" : "off"}, and window is ${state.windowOpen ? "open" : "closed"}.`)
-      : (ar ? "الـ ESP32 غير متصل حالياً." : "ESP32 is currently disconnected (0 ADC)."),
+    reply: ar
+      ? "تم! قولي مثلاً **شغّل المروحة**، **افتح الشباك 90°**، **هوي البيت**، أو **تقرير اليوم**."
+      : "Ready! Try **Turn on fan**, **Open window 90°**, **Ventilate**, or **Today's report**.",
   };
 }
 
@@ -2720,19 +2875,25 @@ async function queryCopilot(text, fromVoice = false) {
   if (box) {
     typingEl = document.createElement("div");
     typingEl.className = "msg ai typing";
-    typingEl.innerHTML = '<div class="msg-meta"><span class="ai-water-orb sm"></span><span>HomeSaver AI</span></div><div>Thinking...</div>';
+    typingEl.innerHTML = '<div class="msg-meta"><div class="msg-meta-left"><span class="ai-water-orb sm"></span><span>HomeSaver AI</span></div></div><div class="typing-dots"><span></span><span></span><span></span></div>';
     box.appendChild(typingEl);
     box.scrollTop = box.scrollHeight;
   }
 
-  const history = sess.messages.slice(-8).map((m) => ({ role: m.role, content: m.content }));
+  const history = sess.messages.slice(-10).map((m) => ({ role: m.role, content: m.content }));
   let reply = "";
   let actions = [];
+  let actionLabels = {};
   let proposedActions = [];
+  let proposedLabels = {};
+  let suggestions = [];
+  let uiFocus = "";
+  let mode = "smart-nlu";
+  let latencyMs = 0;
   let serverDispatched = false;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 20000);
+  const timer = setTimeout(() => ctrl.abort(), 14000);
   try {
     const res = await apiFetch("/api/copilot", {
       method: "POST",
@@ -2744,13 +2905,20 @@ async function queryCopilot(text, fromVoice = false) {
     const data = await res.json();
     reply = (data.reply || "").trim();
     actions = Array.isArray(data.actions) ? data.actions : [];
+    actionLabels = (data.actionLabels && typeof data.actionLabels === "object") ? data.actionLabels : {};
     proposedActions = Array.isArray(data.proposedActions) ? data.proposedActions : [];
+    proposedLabels = (data.proposedLabels && typeof data.proposedLabels === "object") ? data.proposedLabels : {};
+    suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
+    uiFocus = String(data.uiFocus || "");
+    mode = String(data.mode || "smart-nlu");
+    latencyMs = typeof data.latencyMs === "number" ? data.latencyMs : 0;
     serverDispatched = Boolean(data.serverDispatched);
     if (!reply) throw new Error("Empty reply");
   } catch (_) {
     const fb = localSmartFallback(msg);
     reply = fb.reply;
     actions = fb.actions;
+    mode = "local-fallback";
   } finally {
     clearTimeout(timer);
     if (typingEl && typingEl.parentNode) typingEl.parentNode.removeChild(typingEl);
@@ -2762,10 +2930,13 @@ async function queryCopilot(text, fromVoice = false) {
     else if (act === "UI:EXPORT_CSV") { exportHistoryCsv(); }
     else if (act === "UI:PRINT_REPORT") { openPrintableSafetyReport(); }
     else if (act === "UI:OPEN_LOGS") { closeAiWindow(); switchView("view-logs"); }
-    else if (act === "UI:OPEN_HUB") { closeAiWindow(); switchView("view-ble"); }
+    else if (act === "UI:OPEN_HUB" || act === "UI:OPEN_SETTINGS") { closeAiWindow(); switchView("view-ble"); }
+    else if (act === "UI:OPEN_HOME") { closeAiWindow(); switchView("view-home"); }
+    else if (act === "UI:OPEN_WEATHER") { closeAiWindow(); if (typeof openWeatherModal === "function") openWeatherModal(); }
+    else if (act === "UI:OPEN_PHONE") { closeAiWindow(); if ($("phoneLinkModal")) $("phoneLinkModal").classList.add("open"); }
     else if (act === "UI:TEST_PHONE_ALERT") { sendRemotePhoneTestAlert(); }
-    else if (act === "UI:LANG_AR") { callState.lang = "ar-EG"; logEvent("AI", "Voice language set to Arabic (ar-EG)"); }
-    else if (act === "UI:LANG_EN") { callState.lang = "en-US"; logEvent("AI", "Voice language set to English (en-US)"); }
+    else if (act === "UI:LANG_AR") { setAiLanguage("ar-EG"); logEvent("AI", "Voice language set to Arabic (ar-EG)"); }
+    else if (act === "UI:LANG_EN") { setAiLanguage("en-US"); logEvent("AI", "Voice language set to English (en-US)"); }
     else if (act === "UI:WEB_BEEP_OFF") { state.webBeep = false; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: OFF"; }
     else if (act === "UI:WEB_BEEP_ON") { state.webBeep = true; if ($("audioToggleBtn")) $("audioToggleBtn").textContent = "Web Beep: ON"; }
     else if (act === "UI:NEW_CHAT") { createNewSession(true, false); }
@@ -2800,11 +2971,11 @@ async function queryCopilot(text, fromVoice = false) {
     };
   }
 
-  sess.messages.push({ role: "assistant", content: reply, actions, proposedActions, chartData });
+  sess.messages.push({ role: "assistant", content: reply, actions, actionLabels, proposedActions, proposedLabels, suggestions, mode, latencyMs, chartData });
   saveSessions();
   renderActiveChat();
   logEvent("AI", fromVoice ? "Voice reply" : "Chat reply");
-  return { reply, actions };
+  return { reply, actions, uiFocus, suggestions, mode, latencyMs };
 }
 
 /* ==================== HARDENED LIVE VOICE CALL & FLOATING PILL ENGINE ==================== */
@@ -3284,9 +3455,19 @@ async function handleVoiceTurn(spokenText) {
   });
 }
 
+function setAiLanguage(langCode) {
+  callState.lang = langCode === "en-US" ? "en-US" : "ar-EG";
+  try { localStorage.setItem("homesaver_ai_lang", callState.lang); } catch (_) {}
+  updateVoicePillLangUI();
+  renderActiveChat();
+}
+
 function updateVoicePillLangUI() {
-  const btn = $("voicePillLangBtn");
-  if (btn) btn.textContent = callState.lang.startsWith("ar") ? "AR" : "EN";
+  const isAr = (callState.lang || "ar-EG").startsWith("ar");
+  const code = isAr ? "AR" : "EN";
+  if ($("voicePillLangBtn")) $("voicePillLangBtn").textContent = code;
+  if ($("aiLangToggleBtn")) $("aiLangToggleBtn").textContent = code;
+  if ($("chatInput")) $("chatInput").placeholder = isAr ? "اكتب أي أمر أو سؤال..." : "Ask HomeSaver AI anything...";
 }
 
 function unlockMobileVoiceAudio() {
@@ -3471,6 +3652,18 @@ function bindEvents() {
   // Bottom-right floating animated orb opens the top-center Voice Command Pill
   if ($("floatingAiBtn")) $("floatingAiBtn").addEventListener("click", () => toggleVoicePill());
   if ($("voicePillCloseBtn")) $("voicePillCloseBtn").addEventListener("click", () => closeVoicePill());
+  if ($("voicePillLangBtn")) $("voicePillLangBtn").addEventListener("click", () => {
+    const next = (callState.lang || "ar-EG").startsWith("ar") ? "en-US" : "ar-EG";
+    setAiLanguage(next);
+    if (callState.active && callState.phase === "LISTENING") {
+      stopRecognitionSafe();
+      startListeningCycle();
+    }
+  });
+  if ($("aiLangToggleBtn")) $("aiLangToggleBtn").addEventListener("click", () => {
+    const next = (callState.lang || "ar-EG").startsWith("ar") ? "en-US" : "ar-EG";
+    setAiLanguage(next);
+  });
   if ($("voicePillText")) $("voicePillText").addEventListener("click", () => { closeVoicePill(); openAiWindow("chat"); });
   if ($("voicePillOrb")) $("voicePillOrb").addEventListener("click", () => {
     if (callState.phase === "SPEAKING") interruptAiAndListen();
@@ -3736,7 +3929,9 @@ function bindEvents() {
     if (!callState.active) startVoiceCall();
     else { setCallPhase("LISTENING", "Listening..."); startListeningCycle(); }
   });
-  callState.lang = "en-US";
+  const savedAiLang = localStorage.getItem("homesaver_ai_lang");
+  callState.lang = savedAiLang === "en-US" ? "en-US" : "ar-EG";
+  updateVoicePillLangUI();
 
   // Daily / Weekly / Monthly period switcher
   [
