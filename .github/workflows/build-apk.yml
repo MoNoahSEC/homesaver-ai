@@ -36,13 +36,14 @@ jobs:
       - name: Copy HomeSaver.apk to repo root
         run: cp android-app/app/build/outputs/apk/debug/app-debug.apk HomeSaver.apk
 
-      - name: Commit HomeSaver.apk directly so Railway serves it with zero 404
+      - name: Commit HomeSaver.apk directly so Railway auto-deploys it
         run: |
           git config user.name "HomeSaver Builder"
           git config user.email "homesaver-bot@users.noreply.github.com"
           git add -f HomeSaver.apk
           if ! git diff --cached --quiet; then
-            git commit -m "chore: publish built HomeSaver.apk [skip ci]"
+            git commit -m "chore: publish built HomeSaver.apk"
+            git pull --rebase origin main
             git push
           fi
 
