@@ -1,4 +1,4 @@
-const CACHE_NAME = "homesaver-pwa-v30";
+const CACHE_NAME = "homesaver-pwa-v31";
 const ASSETS = [
   "/",
   "/index.html",
@@ -63,13 +63,14 @@ self.addEventListener("push", (event) => {
     if (event.data) body = event.data.text() || body;
   }
 
+  const isTestPush = title.includes("[TEST]");
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon: "/icon-192.png",
       badge: "/icon-192.png",
-      tag: urgent ? "homesaver-urgent-alert" : "homesaver-info",
-      renotify: urgent,
+      tag: isTestPush ? `homesaver-test-${Date.now()}` : (urgent ? "homesaver-urgent-alert" : "homesaver-info"),
+      renotify: true,
       requireInteraction: urgent,
       silent: !urgent,
       vibrate: urgent ? [500, 150, 500, 150, 700] : [120],

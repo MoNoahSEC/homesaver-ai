@@ -2420,6 +2420,7 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 "TEST ONLY: Lock-screen push is active for gas and high-temperature alerts.",
                 True,
             )
+            diag = webpush_native.get_last_push_diagnostic()
             topic = load_ntfy_topic()
             ntfy_ok = False
             if topic:
@@ -2429,6 +2430,13 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     "TEST ONLY: Backup ntfy push is active.",
                     "4",
                 )
+            if sent > 0 or ntfy_ok:
+                err_msg = ""
+            elif total == 0:
+                err_msg = "No phone subscribed yet. Tap Enable Alerts on your phone first."
+            else:
+                detail = diag.get("error") or f"HTTP {diag.get('status', 0)}"
+                err_msg = f"Push service rejected delivery ({detail})."
             self._send_json({
                 "ok": (sent > 0 or ntfy_ok),
                 "sent": sent,
@@ -2436,7 +2444,10 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 "subscribers": total,
                 "ntfyOk": ntfy_ok,
                 "ntfyTopic": topic,
-                "error": "" if (sent > 0 or ntfy_ok) else "No phone subscribed yet. Enable Alerts on your phone first.",
+                "lastStatus": diag.get("status", 0),
+                "lastHost": diag.get("host", ""),
+                "lastError": diag.get("error", ""),
+                "error": err_msg,
             })
             return
 

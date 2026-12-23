@@ -34,18 +34,28 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 VAPID_FILE = os.path.join(DATA_DIR, "vapid_keys.json")
 SUBS_FILE = os.path.join(DATA_DIR, "push_subscriptions.json")
 
-VAPID_SUBJECT = os.environ.get("HOMESAVER_VAPID_SUBJECT", "mailto:security@homesaver-iot.example").strip()
+VAPID_SUBJECT = os.environ.get("HOMESAVER_VAPID_SUBJECT", "mailto:alerts@homesaver.app").strip()
 
 # Strict push-service host allowlist prevents SSRF to LAN/localhost endpoints
 ALLOWED_PUSH_HOSTS = (
     "fcm.googleapis.com",
+    "android.googleapis.com",
     "updates.push.services.mozilla.com",
     "push.services.mozilla.com",
     "web.push.apple.com",
+    "push.apple.com",
     "notify.windows.com",
+    "wns.windows.com",
+    "push.samsungosp.com",
 )
 
 _LOCK = threading.Lock()
+_LAST_PUSH_DIAG = {"status": 0, "host": "", "error": "", "ts": 0}
+
+
+def get_last_push_diagnostic() -> dict:
+    with _LOCK:
+        return dict(_LAST_PUSH_DIAG)
 
 
 def _ensure_data_dir():
@@ -296,12 +306,26 @@ def send_web_push(sub: dict, title: str, body: str, urgent: bool = True, url: st
         }
         conn.request("POST", path, body=encrypted, headers=headers)
         resp = conn.getresponse()
-        resp.read()
+        raw_body = resp.read().decode("utf-8", errors="ignore").strip()[:200]
         ok = resp.status < 400
+        with _LOCK:
+            _LAST_PUSH_DIAG.update({
+                "status": resp.status,
+                "host": parsed.hostname or "",
+                "error": "" if ok else (raw_body or resp.reason or f"HTTP {resp.status}"),
+                "ts": int(time.time()),
+            })
         if not ok:
-            logger.warning("WebPush delivery failed HTTP %s -> %s", resp.status, parsed.hostname)
+            logger.warning("WebPush delivery failed HTTP %s -> %s (%s)", resp.status, parsed.hostname, raw_body)
         return resp.status, ok
     except Exception as exc:
+        with _LOCK:
+            _LAST_PUSH_DIAG.update({
+                "status": 0,
+                "host": urllib.parse.urlparse(sub.get("endpoint", "")).hostname or "",
+                "error": str(exc)[:200],
+                "ts": int(time.time()),
+            })
         logger.warning("WebPush error sending to subscriber: %s", exc)
         return 0, False
     finally:
@@ -336,7 +360,7 @@ def broadcast_web_push(title: str, body: str, urgent: bool = True, url: str = "/
                 if ok:
                     sent += 1
                     alive.append(sub)
-                elif status not in (400, 404, 410):
+                elif status not in (404, 410):
                     alive.append(sub)
             except Exception as exc:
                 logger.warning("Broadcast worker exception: %s", exc)

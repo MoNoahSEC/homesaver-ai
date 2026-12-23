@@ -259,12 +259,14 @@ function playEmergencySirenPulse() {
   } catch (_) {}
 }
 
-function sendNativePhoneNotification(title, body) {
+function sendNativePhoneNotification(title, body, isTest = false) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   const opts = {
     body,
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
     vibrate: [450, 150, 450, 150, 700],
-    tag: "homesaver-gas-alarm",
+    tag: isTest ? `homesaver-test-${Date.now()}` : "homesaver-gas-alarm",
     renotify: true,
     requireInteraction: true,
   };
@@ -3686,8 +3688,10 @@ function urlBase64ToUint8Array(base64String) {
 
 async function subscribeNativeWebPush(verbose = true) {
   const statusEl = $("nativePushStatus");
+  state.lastPushError = "";
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-    if (statusEl && verbose) statusEl.textContent = "Background push requires HTTPS + Chrome/Safari PWA (Add to Home Screen on iOS).";
+    state.lastPushError = "Background push requires HTTPS + Chrome/Safari PWA (Add to Home Screen on iOS).";
+    if (statusEl && verbose) statusEl.textContent = state.lastPushError;
     return false;
   }
   try {
@@ -3695,7 +3699,8 @@ async function subscribeNativeWebPush(verbose = true) {
     const keyRes = await apiFetch("/api/push/vapid-key");
     const keyData = await keyRes.json();
     if (!keyData || !keyData.publicKey) {
-      if (statusEl && verbose) statusEl.textContent = "Server push key unavailable.";
+      state.lastPushError = "Server push key unavailable.";
+      if (statusEl && verbose) statusEl.textContent = state.lastPushError;
       return false;
     }
     const expectedKey = urlBase64ToUint8Array(keyData.publicKey);
@@ -3719,13 +3724,16 @@ async function subscribeNativeWebPush(verbose = true) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(sub.toJSON()),
     });
-    const subData = await subRes.json();
+    const subData = await subRes.json().catch(() => ({}));
     if (subRes.ok && subData.ok) {
       if (statusEl) statusEl.textContent = `Native phone push active (${subData.subscribers || 1} device(s) linked, zero apps needed).`;
       return true;
     }
+    state.lastPushError = subData.error || `Server rejected subscription (HTTP ${subRes.status}).`;
+    if (statusEl && verbose) statusEl.textContent = state.lastPushError;
   } catch (e) {
-    if (statusEl && verbose) statusEl.textContent = `Push registration note: ${e.message || "Open via HTTPS link to enable background push."}`;
+    state.lastPushError = e.message || "Open via HTTPS link to enable background push.";
+    if (statusEl && verbose) statusEl.textContent = `Push registration note: ${state.lastPushError}`;
   }
   return false;
 }
@@ -4002,28 +4010,62 @@ async function requestWakeLock() {
 
 async function sendRemotePhoneTestAlert() {
   const btn = $("quickTestMobileAlertBtn");
+  const setStatus = (msg, isErr = false) => {
+    const el = $("settingsAlertStatus");
+    if (el) {
+      el.textContent = msg;
+      el.style.color = isErr ? "#c53f2e" : "#1d645b";
+    }
+    const modalEl = $("nativePushStatus");
+    if (modalEl) modalEl.textContent = msg;
+  };
   if (btn) btn.style.opacity = "0.75";
-  if ("Notification" in window && Notification.permission === "default") {
+  unlockAudio();
+  setStatus("Sending test alert...");
+
+  if (!("Notification" in window)) {
+    setStatus("This browser does not support OS notifications. Open in Chrome or Add to Home Screen.", true);
+    playEmergencySirenPulse();
+    if (btn) setTimeout(() => { btn.style.opacity = ""; }, 700);
+    return;
+  }
+  if (Notification.permission === "default") {
     try { await Notification.requestPermission(); } catch (_) {}
+    updateNotifButtonState();
   }
-  if ("Notification" in window && Notification.permission === "granted") {
-    await subscribeNativeWebPush(false);
+  if (Notification.permission === "denied") {
+    setStatus("Notifications are blocked in browser settings! Tap the lock/site icon next to the URL -> Permissions -> Notifications -> Allow.", true);
+    playEmergencySirenPulse();
+    if (navigator.vibrate) { try { navigator.vibrate([180, 80, 220]); } catch (_) {} }
+    if (btn) setTimeout(() => { btn.style.opacity = ""; }, 700);
+    return;
   }
+
+  await subscribeNativeWebPush(true);
   let pushSent = 0;
+  let serverErr = "";
   try {
-    await apiFetch("/api/sync/test-alert", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const res = await apiFetch("/api/push/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await res.json().catch(() => ({}));
     pushSent = Number(data.sent || 0);
-  } catch (_) {}
-  if ("Notification" in window && Notification.permission === "granted" && pushSent === 0) {
-    sendNativePhoneNotification("[TEST] HomeSaver Alert", "Test alert is working on this phone.");
+    serverErr = data.error || "";
+  } catch (e) {
+    serverErr = e.message || "Server unreachable";
   }
+
+  if (pushSent > 0) {
+    setStatus(`Test push delivered to ${pushSent} device(s)! Check your phone notification bar.`);
+  } else {
+    sendNativePhoneNotification("[TEST] HomeSaver Alert", "Local test alert is active on this phone.", true);
+    const reason = serverErr || state.lastPushError || "Web Push unavailable";
+    setStatus(`Local alert sent (${reason}).`, true);
+  }
+  if (navigator.vibrate) { try { navigator.vibrate([180, 80, 220]); } catch (_) {} }
   if (state.ntfyTopic) {
     sendNtfyBackgroundAlert("HomeSaver AI Test", "Phone alert triggered!", true);
   }
-  logEvent("ALERT", pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : "Sent instant test alert to connected devices");
-  typeHeroMessage(pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Test alert triggered — make sure Notifications are enabled in Settings > Phone Alerts Setup.", true, false);
+  logEvent("ALERT", pushSent > 0 ? `Delivered lock-screen test push to ${pushSent} device(s)` : `Local test alert (${serverErr || state.lastPushError || "fallback"})`);
+  typeHeroMessage(pushSent > 0 ? `Test alert sent to ${pushSent} phone(s)!` : "Local test alert sent — check Settings for push status.", true, false);
   setTimeout(() => { if (btn) btn.style.opacity = ""; }, 900);
 }
 
