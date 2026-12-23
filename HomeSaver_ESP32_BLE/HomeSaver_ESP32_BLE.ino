@@ -28,10 +28,19 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 #include <BLESecurity.h>
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
 #include <esp_task_wdt.h>
 #include <stdio.h>
 #include <string.h>
+
+// Optional compile-time Wi-Fi defaults (or configure anytime from Dashboard Settings -> Save Wi-Fi to ESP32)
+#define DEFAULT_WIFI_SSID  ""
+#define DEFAULT_WIFI_PASS  ""
+#define DEFAULT_CLOUD_URL  ""
+#define ESP_DEVICE_KEY     "homesaver-esp32"
 
 // -------- PIN CONFIGURATION --------
 const int GAS_PIN    = 34;  // ADC1 pin (safe with BLE)
@@ -73,9 +82,18 @@ bool fanPinInitialized = false;
 bool lastAppliedFanState = false;
 bool lastAppliedRelayLow = true;
 
+// Direct Wi-Fi -> Cloud Sync State (Power Bank autonomous mode)
+static char wifiSsid[64] = DEFAULT_WIFI_SSID;
+static char wifiPass[64] = DEFAULT_WIFI_PASS;
+static char cloudUrl[160] = DEFAULT_CLOUD_URL;
+unsigned long lastCloudSyncMs = 0;
+unsigned long lastWifiAttemptMs = 0;
+const unsigned long CLOUD_SYNC_MS = 2500;
+const unsigned long WIFI_RETRY_MS = 15000;
+
 // Thread-safe fixed-buffer BLE -> Loop command queue (zero dynamic String in ISR/callback)
 portMUX_TYPE cmdMux = portMUX_INITIALIZER_UNLOCKED;
-static char pendingBleCmdBuf[192] = {0};
+static char pendingBleCmdBuf[256] = {0};
 
 const int WINDOW_CLOSED_ANGLE = 0;
 const int WINDOW_OPEN_ANGLE   = 90;
@@ -198,6 +216,23 @@ void saveCalibration() {
   calValid = true;
 }
 
+void saveWifiConfig() {
+  prefs.begin("homesaver", false);
+  prefs.putString("wSsid", wifiSsid);
+  prefs.putString("wPass", wifiPass);
+  prefs.putString("cUrl", cloudUrl);
+  prefs.end();
+}
+
+void connectWifiIfConfigured() {
+  if (wifiSsid[0] == '\0') return;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(wifiSsid, wifiPass);
+  lastWifiAttemptMs = millis();
+  Serial.printf("[WIFI] Connecting to %s...\n", wifiSsid);
+}
+
 void loadPersistedConfig() {
   prefs.begin("homesaver", true);
   relayActiveLow = prefs.getBool("relayLow", true);
@@ -207,6 +242,12 @@ void loadPersistedConfig() {
     thresholdOn  = constrain((int)prefs.getUShort("thOn", 1500), THRESH_MIN, THRESH_MAX);
     thresholdOff = max(300, thresholdOn - HYSTERESIS_ADC);
   }
+  size_t sLen = prefs.getString("wSsid", wifiSsid, sizeof(wifiSsid));
+  if (sLen == 0) strncpy(wifiSsid, DEFAULT_WIFI_SSID, sizeof(wifiSsid) - 1);
+  size_t pLen = prefs.getString("wPass", wifiPass, sizeof(wifiPass));
+  if (pLen == 0) strncpy(wifiPass, DEFAULT_WIFI_PASS, sizeof(wifiPass) - 1);
+  size_t uLen = prefs.getString("cUrl", cloudUrl, sizeof(cloudUrl));
+  if (uLen == 0) strncpy(cloudUrl, DEFAULT_CLOUD_URL, sizeof(cloudUrl) - 1);
   prefs.end();
 }
 
@@ -397,6 +438,29 @@ int estimatePPM(int adc) {
 
 // -------- HARDENED COMMAND PROCESSOR WITH INTERLOCKS (C-04, C-05, C-06) --------
 void processCommand(const char* rawCmd) {
+  // Handle case-sensitive Wi-Fi credential update: WIFI:ssid|pass|url
+  if (strncmp(rawCmd, "WIFI:", 5) == 0 || strncmp(rawCmd, "wifi:", 5) == 0) {
+    char wbuf[240];
+    strncpy(wbuf, rawCmd + 5, sizeof(wbuf) - 1);
+    wbuf[sizeof(wbuf) - 1] = '\0';
+    char* p1 = strchr(wbuf, '|');
+    if (p1) {
+      *p1 = '\0';
+      char* p2 = strchr(p1 + 1, '|');
+      if (p2) *p2 = '\0';
+      strncpy(wifiSsid, wbuf, sizeof(wifiSsid) - 1); wifiSsid[sizeof(wifiSsid) - 1] = '\0';
+      strncpy(wifiPass, p1 + 1, sizeof(wifiPass) - 1); wifiPass[sizeof(wifiPass) - 1] = '\0';
+      if (p2 && *(p2 + 1) != '\0') {
+        strncpy(cloudUrl, p2 + 1, sizeof(cloudUrl) - 1); cloudUrl[sizeof(cloudUrl) - 1] = '\0';
+      }
+      saveWifiConfig();
+      WiFi.disconnect(true);
+      connectWifiIfConfigured();
+      Serial.printf("[WIFI] Saved SSID=%s Cloud=%s\n", wifiSsid, cloudUrl);
+    }
+    return;
+  }
+
   char buf[64];
   strncpy(buf, rawCmd, sizeof(buf) - 1);
   buf[sizeof(buf) - 1] = '\0';
@@ -658,9 +722,55 @@ void setup() {
   pAdvertising->addServiceUUID(SERVICE_UUID);
   pAdvertising->setScanResponse(true);
   pAdvertising->start();
+  connectWifiIfConfigured();
 
-  Serial.printf("HomeSaver-ESP32 Hardened Ready! (calValid=%d base=%d thOn=%d thOff=%d BLE_PIN=%06u)\n",
-                calValid ? 1 : 0, baselineAdc, thresholdOn, thresholdOff, (unsigned)BLE_PASSKEY);
+  Serial.printf("HomeSaver-ESP32 Hardened Ready! (calValid=%d base=%d thOn=%d thOff=%d BLE_PIN=%06u WiFi=%s)\n",
+                calValid ? 1 : 0, baselineAdc, thresholdOn, thresholdOff, (unsigned)BLE_PASSKEY, wifiSsid[0] ? wifiSsid : "UNSET");
+}
+
+void syncTelemetryToCloud(const char* jsonPayload) {
+  if (wifiSsid[0] == '\0' || cloudUrl[0] == '\0') return;
+  unsigned long now = millis();
+  if (WiFi.status() != WL_CONNECTED) {
+    if (now - lastWifiAttemptMs >= WIFI_RETRY_MS) connectWifiIfConfigured();
+    return;
+  }
+  if (now - lastCloudSyncMs < CLOUD_SYNC_MS) return;
+  lastCloudSyncMs = now;
+
+  esp_task_wdt_reset();
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(2500);
+  if (http.begin(client, cloudUrl)) {
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("X-ESP-Key", ESP_DEVICE_KEY);
+    int code = http.POST((uint8_t*)jsonPayload, strlen(jsonPayload));
+    if (code == 200) {
+      String resp = http.getString();
+      int idx = resp.indexOf("\"commands\":[");
+      if (idx >= 0) {
+        int startArr = resp.indexOf('[', idx);
+        int endArr = resp.indexOf(']', startArr);
+        if (startArr >= 0 && endArr > startArr + 1) {
+          String arr = resp.substring(startArr + 1, endArr);
+          int pos = 0;
+          while (pos < (int)arr.length()) {
+            int q1 = arr.indexOf('"', pos);
+            if (q1 < 0) break;
+            int q2 = arr.indexOf('"', q1 + 1);
+            if (q2 < 0) break;
+            String c = arr.substring(q1 + 1, q2);
+            processCommand(c.c_str());
+            pos = q2 + 1;
+          }
+        }
+      }
+    }
+    http.end();
+  }
+  esp_task_wdt_reset();
 }
 
 bool evalTripleBeepPattern(unsigned long elapsed) {
@@ -877,6 +987,7 @@ void loop() {
       gasHealth, dhtHealth, ldrHealth, (unsigned long)(now / 1000UL)
     );
     Serial.println(usbBuf);
+    syncTelemetryToCloud(usbBuf);
 
     if (bleConnected) {
       char fm = (strcmp(fanMode, "ON") == 0) ? '1' : (strcmp(fanMode, "OFF") == 0 ? '0' : 'A');

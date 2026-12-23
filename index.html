@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json?v=5" />
   <link rel="apple-touch-icon" href="icon-192.png?v=5" />
   <link rel="icon" type="image/png" href="icon-192.png?v=5" />
-  <link rel="stylesheet" href="styles.css?v=21" />
+  <link rel="stylesheet" href="styles.css?v=23" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
@@ -28,9 +28,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 10.6c-.5.4-.3 1.2.4 1.2h1.2v6.4c0 1.4 1.1 2.5 2.5 2.5h8.2c1.4 0 2.5-1.1 2.5-2.5v-6.4h1.2c.7 0 .9-.8.4-1.2l-6.8-5.7c-.8-.7-2-.7-2.8 0l-6.8 5.7z"/><path d="M9.8 20.7v-4.2c0-1.2 1-2.2 2.2-2.2s2.2 1 2.2 2.2v4.2"/></svg>
             <span class="nav-lbl">Home</span>
           </button>
-          <button class="nav-btn" data-view="view-ble" type="button" title="Hub &amp; Settings" aria-label="Hub and Settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.8l9 8.4-4.5 4.2V3.6l4.5 4.2-9 8.4"/><path d="M18.8 9.2a4.4 4.4 0 0 1 0 5.6" opacity="0.65"/></svg>
-            <span class="nav-lbl">Hub</span>
+          <button class="nav-btn" data-view="view-ble" type="button" title="Settings" aria-label="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="nav-lbl">Settings</span>
           </button>
           <button class="nav-btn" data-view="view-logs" type="button" title="History &amp; Reports" aria-label="History and Reports">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="5"/><path d="M7.5 14.5c1.5-2.8 2.8-3.8 4-1.5s2.5 1.2 4.8-3.5"/></svg>
@@ -46,28 +46,11 @@
 
     <!-- MAIN CONTENT -->
     <main class="main">
-      <!-- ULTRA-CLEAN MINIMAL TOPBAR (All controls moved into Hub & Settings) -->
-      <header class="topbar">
-        <div class="profile-chip">
-          <button class="mobile-brand brand-chat-btn-mobile" id="mobileBrandChatBtn" type="button" title="Open HomeSaver AI Chat" aria-label="Open HomeSaver AI Chat">
-            <span class="brand-blob sm" aria-hidden="true"></span>
-            <span class="brand-name" style="font-size:17px">HomeSaver</span>
-          </button>
-
-          <button class="avatar-btn" id="avatarUploadBtn" type="button" aria-label="Upload profile photo" title="Click to upload your photo">
-            <div class="avatar" id="userAvatar">H</div>
-            <div>
-              <span class="profile-name" id="profileUserName">HomeSaver User</span>
-              <span class="profile-hint">Tap to change photo</span>
-            </div>
-          </button>
-          <input type="file" id="avatarFileInput" accept="image/*" style="display:none" />
-        </div>
-
-        <button class="topbar-status-chip" id="topbarSettingsJumpBtn" type="button" title="Open Hub &amp; Settings">
-          <span class="dot" id="topbarLiveDot"></span>
-          <span id="topbarLiveLabel">Hub &amp; Settings</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <!-- ULTRA-CLEAN MINIMAL TOPBAR (Mobile Brand Chat Only; Zero Overlap) -->
+      <header class="topbar topbar-clean">
+        <button class="mobile-brand brand-chat-btn-mobile" id="mobileBrandChatBtn" type="button" title="Open HomeSaver AI Chat" aria-label="Open HomeSaver AI Chat">
+          <span class="brand-blob sm" aria-hidden="true"></span>
+          <span class="brand-name" style="font-size:17px">HomeSaver</span>
         </button>
       </header>
 
@@ -467,8 +450,8 @@
         <div class="mindnest-stage">
           <div class="hero-banner compact-sub">
             <div class="hero-left">
-              <h1 class="hero-title" style="font-size:24px">Settings &amp; Hub</h1>
-              <p class="hero-sub">Simple connection, phone alerts, weather city &amp; sensitivity</p>
+              <h1 class="hero-title" style="font-size:24px">Settings</h1>
+              <p class="hero-sub">Wi-Fi power-bank sync, device link, phone alerts &amp; sensitivity</p>
             </div>
             <span class="log-tag ble" id="hubLinkBadge" style="position:relative;z-index:2">Ready</span>
           </div>
@@ -497,6 +480,22 @@
                   <span id="bleAutoReconnectText">Auto-Reconnect: ON</span>
                 </button>
                 <button class="pill-btn coral" id="smartFixActionBtn" type="button" style="display:none">Auto-Fix Now</button>
+              </div>
+            </div>
+
+            <!-- 1B. ESP32 WI-FI & POWER BANK CLOUD LINK -->
+            <div class="panel-card settings-clean-card">
+              <div class="settings-card-head">
+                <div>
+                  <h3 class="section-title" style="font-size:15px">ESP32 Wi-Fi &amp; Power Bank Sync</h3>
+                  <div class="section-hint" id="wifiSaveHint">Save your 2.4 GHz Wi-Fi once over USB or Bluetooth — then unplug and run ESP32 on any Power Bank to stream live readings here.</div>
+                </div>
+              </div>
+              <div class="wifi-settings-grid">
+                <input class="wifi-input" id="wifiSsidInput" type="text" placeholder="Wi-Fi Name (2.4 GHz SSID)" autocomplete="off" aria-label="Wi-Fi SSID" />
+                <input class="wifi-input" id="wifiPassInput" type="password" placeholder="Wi-Fi Password" autocomplete="new-password" aria-label="Wi-Fi Password" />
+                <input class="wifi-input wifi-url-input" id="wifiCloudUrlInput" type="url" placeholder="Cloud Telemetry URL" autocomplete="off" aria-label="Cloud Telemetry URL" />
+                <button class="pill-btn plum" id="wifiSaveBtn" type="button">Save Wi-Fi to ESP32</button>
               </div>
             </div>
 
@@ -1242,8 +1241,8 @@
     <button class="m-nav-btn active" data-view="view-home" data-idx="0" type="button" aria-label="Home">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 10.6c-.5.4-.3 1.2.4 1.2h1.2v6.4c0 1.4 1.1 2.5 2.5 2.5h8.2c1.4 0 2.5-1.1 2.5-2.5v-6.4h1.2c.7 0 .9-.8.4-1.2l-6.8-5.7c-.8-.7-2-.7-2.8 0l-6.8 5.7z"/><path d="M9.8 20.7v-4.2c0-1.2 1-2.2 2.2-2.2s2.2 1 2.2 2.2v4.2"/></svg>
     </button>
-    <button class="m-nav-btn" data-view="view-ble" data-idx="1" type="button" aria-label="Bluetooth Hub">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 7.8l9 8.4-4.5 4.2V3.6l4.5 4.2-9 8.4"/><path d="M18.8 9.2a4.4 4.4 0 0 1 0 5.6" opacity="0.65"/></svg>
+    <button class="m-nav-btn" data-view="view-ble" data-idx="1" type="button" aria-label="Settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
     <button class="m-nav-btn m-nav-center" data-view="view-copilot" data-idx="2" type="button" aria-label="HomeSaver AI">
       <span class="m-nav-ai-pill" aria-hidden="true"><span class="ai-water-orb md"></span></span>
@@ -1260,8 +1259,8 @@
     HomeSaver AI is an assistive monitoring prototype (Relative Gas Index &amp; DHT11 High-Temperature Warning) — not a certified life-safety or fire-detection device.
   </footer>
 
-  <script src="js/metrics.js?v=22"></script>
-  <script src="js/auth.js?v=22"></script>
-  <script src="app.js?v=22"></script>
+  <script src="js/metrics.js?v=23"></script>
+  <script src="js/auth.js?v=23"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>

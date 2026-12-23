@@ -231,9 +231,26 @@ def vet_command(cmd: str, tel: dict = None, confirmed: bool = False):
     """Validate command against strict allowlist and active-alarm safety interlocks."""
     if not isinstance(cmd, str):
         return None
-    clean = cmd.strip().upper()
-    if not clean:
+    raw = cmd.strip()
+    if not raw:
         return None
+    # Case-preserving Wi-Fi provisioning command: WIFI:<ssid>|<pass>|<cloud_url>
+    if raw[:5].upper() == "WIFI:":
+        if "\n" in raw or "\r" in raw or len(raw) > 320:
+            return None
+        parts = raw[5:].split("|")
+        if len(parts) not in (2, 3):
+            return None
+        ssid = parts[0].strip()
+        pw = parts[1]
+        url = parts[2].strip() if len(parts) == 3 else ""
+        if not (1 <= len(ssid) <= 63) or len(pw) > 63 or len(url) > 160:
+            return None
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            return None
+        return f"WIFI:{ssid}|{pw}|{url}" if len(parts) == 3 else f"WIFI:{ssid}|{pw}"
+
+    clean = raw.upper()
     # Strip explicit CONFIRM: prefix if supplied by a confirmed action
     if clean.startswith("CONFIRM:"):
         confirmed = True
@@ -2170,6 +2187,31 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 self._send_json({"ok": True, "token": API_TOKEN})
                 return
             self._send_json({"error": "Invalid pairing PIN or token"}, status=401)
+            return
+
+        # Direct ESP32 Wi-Fi Telemetry & Command Poll (Power Bank -> Railway Cloud Mode)
+        if path == "/api/esp/telemetry":
+            esp_key = (self.headers.get("X-ESP-Key") or "").strip()
+            expected_key = os.environ.get("HOMESAVER_ESP_KEY", "homesaver-esp32").strip()
+            if not (self._authorized() or (esp_key and expected_key and hmac.compare_digest(esp_key, expected_key))):
+                self._send_json({"error": "Invalid ESP32 device key"}, status=401)
+                return
+            raw_tel = body.get("telemetry") if isinstance(body.get("telemetry"), dict) else body
+            raw_tel = dict(raw_tel)
+            raw_tel["connected"] = True
+            raw_tel.setdefault("source", "ESP32 Wi-Fi")
+            tel = metrics.coerce_telemetry(raw_tel)
+            with SYNC_LOCK:
+                SHARED_STATE["telemetry"] = tel
+                SHARED_STATE["updatedAt"] = time.time()
+                SHARED_STATE["everConnected"] = True
+                SHARED_STATE["offlineAlertSent"] = False
+                cmds = list(PENDING_COMMANDS)
+                PENDING_COMMANDS.clear()
+            HISTORY_STORE.add_sample(tel)
+            ws_broadcast({"type": "telemetry", "data": tel})
+            maybe_auto_push_alarm(tel)
+            self._send_json({"ok": True, "commands": cmds})
             return
 
         # All other POST /api/* require valid X-HomeSaver-Token (C-02)

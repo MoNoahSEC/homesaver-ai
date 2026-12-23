@@ -434,11 +434,14 @@ function isSafetyCriticalDuringAlarm(cmd) {
 }
 
 async function sendCommand(cmd) {
-  let clean = String(cmd || "").trim().toUpperCase();
+  const rawTrim = String(cmd || "").trim();
+  const isWifiCmd = rawTrim.slice(0, 5).toUpperCase() === "WIFI:";
+  let clean = isWifiCmd ? ("WIFI:" + rawTrim.slice(5)) : rawTrim.toUpperCase();
+  const logSafe = isWifiCmd ? (`WIFI:${(rawTrim.slice(5).split("|")[0] || "").trim()}|***`) : clean;
   if (!clean || clean === "SHOW_CHART") return;
 
-  let confirmed = clean.startsWith("CONFIRM:");
-  if ((state.alarm || state.emergency) && isSafetyCriticalDuringAlarm(clean) && !confirmed) {
+  let confirmed = !isWifiCmd && clean.startsWith("CONFIRM:");
+  if (!isWifiCmd && (state.alarm || state.emergency) && isSafetyCriticalDuringAlarm(clean) && !confirmed) {
     const ok = window.confirm(
       `SAFETY INTERLOCK ACTIVE: An alarm or emergency is currently active.\n\nAre you sure the area is safe and you want to execute "${clean}"?`
     );
@@ -453,14 +456,14 @@ async function sendCommand(cmd) {
   if (state.bleConnected && state.bleCmdChar) {
     try {
       await state.bleCmdChar.writeValue(new TextEncoder().encode(clean));
-      logEvent("BLE", `Sent: ${clean}`);
+      logEvent("BLE", `Sent: ${logSafe}`);
     } catch (e) {
       logEvent("BLE", `Write failed: ${e.message}`);
     }
   } else if (state.usbConnected && state.usbWriter) {
     try {
       await state.usbWriter.write(new TextEncoder().encode(clean + "\n"));
-      logEvent("USB", `Sent: ${clean}`);
+      logEvent("USB", `Sent: ${logSafe}`);
     } catch (e) {
       logEvent("USB", `Serial write failed: ${e.message}`);
     }
@@ -3151,19 +3154,21 @@ function startChatDictation() {
 
 /* ==================== EVENT WIRING ==================== */
 function bindEvents() {
-  // Custom profile photo upload
-  $("avatarUploadBtn").addEventListener("click", () => $("avatarFileInput").click());
-  $("avatarFileInput").addEventListener("change", (ev) => {
-    const file = ev.target.files && ev.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      try { localStorage.setItem(STORAGE_AVATAR, dataUrl); } catch (_) {}
-      renderAvatar(dataUrl);
-    };
-    reader.readAsDataURL(file);
-  });
+  // Custom profile photo upload (optional when avatar UI is present)
+  if ($("avatarUploadBtn") && $("avatarFileInput")) {
+    $("avatarUploadBtn").addEventListener("click", () => $("avatarFileInput").click());
+    $("avatarFileInput").addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        try { localStorage.setItem(STORAGE_AVATAR, dataUrl); } catch (_) {}
+        renderAvatar(dataUrl);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
   // Navigation
   document.querySelectorAll(".nav-btn, .m-nav-btn").forEach((btn) => {
@@ -3255,6 +3260,37 @@ function bindEvents() {
     $("wxCitySelect").addEventListener("change", () => {
       localStorage.setItem("homesaver_wx_city", $("wxCitySelect").value);
       fetchLiveWeather(true);
+    });
+  }
+  if ($("wifiCloudUrlInput")) {
+    const defaultUrl = `${window.location.origin}/api/esp/telemetry`;
+    const savedUrl = localStorage.getItem("homesaver_wifi_url");
+    $("wifiCloudUrlInput").value = savedUrl || defaultUrl;
+  }
+  if ($("wifiSsidInput")) {
+    const savedSsid = localStorage.getItem("homesaver_wifi_ssid");
+    if (savedSsid) $("wifiSsidInput").value = savedSsid;
+  }
+  if ($("wifiSaveBtn")) {
+    $("wifiSaveBtn").addEventListener("click", async () => {
+      const ssid = ($("wifiSsidInput")?.value || "").trim();
+      const pass = ($("wifiPassInput")?.value || "");
+      const url = ($("wifiCloudUrlInput")?.value || `${window.location.origin}/api/esp/telemetry`).trim();
+      const hint = $("wifiSaveHint");
+      if (!ssid) {
+        if (hint) hint.textContent = "Please enter your 2.4 GHz Wi-Fi network name (SSID) first.";
+        return;
+      }
+      try {
+        localStorage.setItem("homesaver_wifi_ssid", ssid);
+        localStorage.setItem("homesaver_wifi_url", url);
+      } catch (_) {}
+      if (!state.bleConnected && !state.usbConnected && !state.remoteSynced) {
+        if (hint) hint.textContent = "Connect your ESP32 once via USB or Bluetooth above, then tap Save Wi-Fi to ESP32.";
+        return;
+      }
+      await sendCommand(`WIFI:${ssid}|${pass}|${url}`);
+      if (hint) hint.textContent = `Wi-Fi "${ssid}" saved to ESP32! Wait ~5 seconds, then unplug USB and power ESP32 from any Power Bank.`;
     });
   }
   $("closeAiWindowBtn").addEventListener("click", closeAiWindow);

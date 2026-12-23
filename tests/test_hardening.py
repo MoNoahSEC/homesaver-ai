@@ -623,6 +623,42 @@ class HomeSaverHardeningTests(unittest.TestCase):
                 self.assertEqual(st_ok, 200)
                 self.assertEqual(raw_ok, b"ID3FAKE_MP3_BYTES")
 
+    # --- Direct ESP32 Wi-Fi Cloud Telemetry & Command Round-Trip ---
+    def test_22_esp_wifi_telemetry_and_command_roundtrip(self):
+        # 1) Wrong device key must return 401
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("POST", "/api/esp/telemetry", body=json.dumps({"gas": 410}), headers={
+            "Content-Type": "application/json",
+            "X-ESP-Key": "wrong-key",
+        })
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+        self.assertEqual(resp.status, 401)
+
+        # 2) Queue a command from dashboard, then ESP32 posts telemetry with valid key and receives the command
+        with server.SYNC_LOCK:
+            server.PENDING_COMMANDS.clear()
+            server.PENDING_COMMANDS.append("FAN:ON")
+
+        conn2 = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn2.request("POST", "/api/esp/telemetry", body=json.dumps({
+            "gas": 380, "base": 350, "thresh": 1500, "tempC": 24.5, "humidity": 48, "dhtOk": True,
+        }), headers={
+            "Content-Type": "application/json",
+            "X-ESP-Key": "homesaver-esp32",
+        })
+        resp2 = conn2.getresponse()
+        raw2 = resp2.read()
+        conn2.close()
+        self.assertEqual(resp2.status, 200)
+        d2 = json.loads(raw2)
+        self.assertTrue(d2["ok"])
+        self.assertEqual(d2["commands"], ["FAN:ON"])
+        with server.SYNC_LOCK:
+            self.assertTrue(server.SHARED_STATE["telemetry"]["connected"])
+            self.assertEqual(server.SHARED_STATE["telemetry"]["gas"], 380)
+
 
 if __name__ == "__main__":
     unittest.main()
