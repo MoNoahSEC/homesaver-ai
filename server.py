@@ -213,6 +213,7 @@ PENDING_COMMANDS = []
 WS_CLIENTS = {}  # {sock: threading.Lock()}
 WS_TICKETS = {}  # {ticket: expires_at}
 PAIR_ATTEMPTS = defaultdict(list)  # {ip: [timestamps]}
+COPILOT_RATE = defaultdict(list)  # {ip: [timestamps]} — protects cloud LLM quota
 
 ALERT_STATE = {
     "active": False,
@@ -1150,25 +1151,28 @@ def cloud_llm_chat(messages: list, timeout: float = 16.0):
             if sys_txt:
                 payload["systemInstruction"] = {"parts": [{"text": sys_txt}]}
             model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-            conn = http.client.HTTPSConnection("generativelanguage.googleapis.com", timeout=timeout)
-            conn.request(
-                "POST",
-                f"/v1beta/models/{model_name}:generateContent?key={urllib.parse.quote(gemini_key)}",
-                body=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            raw = resp.read().decode("utf-8", errors="replace")
-            conn.close()
-            if 200 <= resp.status < 300:
-                data = json.loads(raw)
-                cands = data.get("candidates") or []
-                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-                text = "".join(str(p.get("text") or "") for p in parts).strip()
-                if text:
-                    return True, {"message": {"content": text}}
+            endpoints = [("generativelanguage.googleapis.com", f"/v1beta/models/{model_name}:generateContent")]
+            if gemini_key.startswith("AQ."):
+                endpoints.append(("aiplatform.googleapis.com", f"/v1/publishers/google/models/{model_name}:generateContent"))
+            hdrs = {"Content-Type": "application/json", "x-goog-api-key": gemini_key}
+            body_bytes = json.dumps(payload).encode("utf-8")
+            for host, path_ep in endpoints:
+                conn = http.client.HTTPSConnection(host, timeout=timeout)
+                conn.request("POST", path_ep, body=body_bytes, headers=hdrs)
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+                conn.close()
+                if 200 <= resp.status < 300:
+                    data = json.loads(raw)
+                    cands = data.get("candidates") or []
+                    parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                    text = "".join(str(p.get("text") or "") for p in parts).strip()
+                    if text:
+                        return True, {"message": {"content": text}}
+                if resp.status not in (401, 403, 404):
+                    break
         except Exception as exc:
-            logger.warning("Cloud Gemini LLM error: %s", exc)
+            logger.warning("Cloud Gemini LLM error: %s", type(exc).__name__)
 
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
@@ -2660,6 +2664,15 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         if path == "/api/copilot":
+            client_ip = (self.headers.get("X-Forwarded-For") or self.client_address[0] or "local").split(",")[0].strip()
+            now_rl = time.time()
+            with SYNC_LOCK:
+                recent_rl = [t for t in COPILOT_RATE[client_ip] if now_rl - t < 60.0]
+                if len(recent_rl) >= 25:
+                    self._send_json({"error": "Rate limit exceeded. Wait a moment."}, status=429)
+                    return
+                recent_rl.append(now_rl)
+                COPILOT_RATE[client_ip] = recent_rl
             user_message = str(body.get("message") or "").strip()
             if not user_message:
                 self._send_json({"error": "Empty message"}, status=400)
