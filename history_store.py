@@ -258,6 +258,164 @@ class HistoryStore:
                     "faults": int(row[9] or 0),
                 }
 
+    def bucketed_report(self, period: str = "day", thresh: int = 1500) -> Dict[str, Any]:
+        """Compute exact SQLite-aggregated KPIs, status breakdown, and hourly/daily chart buckets."""
+        p = period if period in ("day", "week", "month") else "day"
+        now = datetime.now()
+        elevated_th = int(round(max(1, thresh) * 0.72))
+
+        if p == "week":
+            start_dt = datetime(now.year, now.month, now.day) - timedelta(days=6)
+            bucket_expr = "date_str"
+            expected_keys = [(start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+        elif p == "month":
+            start_dt = datetime(now.year, now.month, now.day) - timedelta(days=29)
+            bucket_expr = "date_str"
+            expected_keys = [(start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
+        else:
+            start_dt = datetime(now.year, now.month, now.day)
+            bucket_expr = "substr(time_str, 1, 2)"
+            expected_keys = [f"{h:02d}" for h in range(24)]
+
+        cutoff = start_dt.timestamp()
+
+        with self._lock:
+            with closing(self._connect()) as conn:
+                conn.row_factory = sqlite3.Row
+                agg = conn.execute(
+                    f"""
+                    SELECT COUNT(*) AS cnt,
+                           AVG(adc) AS avg_adc, MIN(adc) AS min_adc, MAX(adc) AS max_adc,
+                           AVG(safety_score) AS avg_score, MIN(safety_score) AS min_score,
+                           AVG(temp_c) AS avg_temp, MIN(temp_c) AS min_temp, MAX(temp_c) AS max_temp,
+                           AVG(humidity) AS avg_hum,
+                           AVG(light_pct) AS avg_light,
+                           SUM(CASE WHEN light_pct IS NOT NULL AND light_pct < 25 THEN 1 ELSE 0 END) AS dark_cnt,
+                           SUM(CASE WHEN light_pct IS NOT NULL THEN 1 ELSE 0 END) AS light_cnt,
+                           SUM(CASE WHEN fan = 'ON' OR win = 'OPEN' THEN 1 ELSE 0 END) AS vent_cnt,
+                           SUM(CASE WHEN status IN ('ALARM','EMERGENCY') OR adc >= ? THEN 1 ELSE 0 END) AS alarm_cnt,
+                           SUM(CASE WHEN status = 'HEAT ALERT' THEN 1 ELSE 0 END) AS heat_cnt,
+                           SUM(CASE WHEN status = 'PRE-ALARM' THEN 1 ELSE 0 END) AS pre_cnt,
+                           SUM(CASE WHEN status = 'FAULT' THEN 1 ELSE 0 END) AS fault_cnt,
+                           SUM(CASE WHEN status = 'SAFE' AND adc >= ? AND adc < ? THEN 1 ELSE 0 END) AS elev_cnt,
+                           COUNT(DISTINCT date_str) AS active_days
+                    FROM telemetry_history
+                    WHERE ts >= ?
+                    """,
+                    (thresh, elevated_th, thresh, cutoff),
+                ).fetchone()
+
+                cnt = int(agg["cnt"] or 0)
+                peak_time = "--"
+                if cnt > 0:
+                    pr = conn.execute(
+                        "SELECT date_str, time_str FROM telemetry_history WHERE ts >= ? ORDER BY adc DESC, ts DESC LIMIT 1",
+                        (cutoff,),
+                    ).fetchone()
+                    if pr:
+                        peak_time = pr["time_str"] if p == "day" else f"{pr['date_str'][5:]} {pr['time_str'][:5]}"
+
+                rows_b = conn.execute(
+                    f"""
+                    SELECT {bucket_expr} AS bkey,
+                           COUNT(*) AS cnt,
+                           AVG(adc) AS avg_adc, MIN(adc) AS min_adc, MAX(adc) AS max_adc,
+                           AVG(safety_score) AS avg_score,
+                           AVG(temp_c) AS avg_temp, MAX(temp_c) AS max_temp,
+                           AVG(humidity) AS avg_hum,
+                           AVG(light_pct) AS avg_light,
+                           SUM(CASE WHEN status IN ('ALARM','EMERGENCY','HEAT ALERT') OR adc >= ? THEN 1 ELSE 0 END) AS alarms
+                    FROM telemetry_history
+                    WHERE ts >= ?
+                    GROUP BY bkey
+                    ORDER BY bkey ASC
+                    """,
+                    (thresh, cutoff),
+                ).fetchall()
+
+        bucket_map = {str(r["bkey"]): r for r in rows_b}
+        buckets = []
+        for k in expected_keys:
+            r = bucket_map.get(k)
+            short_lbl = f"{int(k):02d}h" if p == "day" else k[5:]
+            if r:
+                buckets.append({
+                    "key": k,
+                    "label": short_lbl,
+                    "count": int(r["cnt"] or 0),
+                    "avgAdc": int(round(r["avg_adc"] or 0)),
+                    "minAdc": int(r["min_adc"] or 0),
+                    "maxAdc": int(r["max_adc"] or 0),
+                    "avgScore": int(round(r["avg_score"] or 0)),
+                    "avgTemp": round(float(r["avg_temp"]), 1) if r["avg_temp"] is not None else None,
+                    "maxTemp": round(float(r["max_temp"]), 1) if r["max_temp"] is not None else None,
+                    "avgHum": int(round(float(r["avg_hum"]))) if r["avg_hum"] is not None else None,
+                    "avgLight": int(round(float(r["avg_light"]))) if r["avg_light"] is not None else None,
+                    "alarms": int(r["alarms"] or 0),
+                })
+            else:
+                buckets.append({
+                    "key": k,
+                    "label": short_lbl,
+                    "count": 0,
+                    "avgAdc": None,
+                    "minAdc": None,
+                    "maxAdc": None,
+                    "avgScore": None,
+                    "avgTemp": None,
+                    "maxTemp": None,
+                    "avgHum": None,
+                    "avgLight": None,
+                    "alarms": 0,
+                })
+
+        alarm_cnt = int(agg["alarm_cnt"] or 0)
+        heat_cnt = int(agg["heat_cnt"] or 0)
+        pre_cnt = int(agg["pre_cnt"] or 0)
+        fault_cnt = int(agg["fault_cnt"] or 0)
+        elev_cnt = int(agg["elev_cnt"] or 0)
+        safe_cnt = max(0, cnt - alarm_cnt - heat_cnt - pre_cnt - fault_cnt - elev_cnt)
+        light_total = int(agg["light_cnt"] or 0)
+        dark_pct = int(round((int(agg["dark_cnt"] or 0) / light_total) * 100)) if light_total else 0
+
+        return {
+            "period": p,
+            "thresh": int(thresh),
+            "stats": {
+                "period": p,
+                "count": cnt,
+                "avg": int(round(agg["avg_adc"] or 0)) if cnt else 0,
+                "min": int(agg["min_adc"] or 0) if cnt else 0,
+                "peak": int(agg["max_adc"] or 0) if cnt else 0,
+                "peakTime": peak_time,
+                "avgScore": int(round(agg["avg_score"] or 0)) if cnt else 0,
+                "minScore": int(agg["min_score"] or 0) if cnt else 0,
+                "avgTemp": round(float(agg["avg_temp"]), 1) if agg["avg_temp"] is not None else None,
+                "minTemp": round(float(agg["min_temp"]), 1) if agg["min_temp"] is not None else None,
+                "maxTemp": round(float(agg["max_temp"]), 1) if agg["max_temp"] is not None else None,
+                "avgHumidity": int(round(float(agg["avg_hum"]))) if agg["avg_hum"] is not None else None,
+                "avgLight": int(round(float(agg["avg_light"]))) if agg["avg_light"] is not None else None,
+                "darkPct": dark_pct,
+                "alarms": alarm_cnt + heat_cnt,
+                "gasAlarms": alarm_cnt,
+                "heatAlerts": heat_cnt,
+                "preAlarms": pre_cnt,
+                "faults": fault_cnt,
+                "ventEvents": int(agg["vent_cnt"] or 0),
+                "activeDays": int(agg["active_days"] or 0),
+            },
+            "breakdown": {
+                "safe": safe_cnt,
+                "elevated": elev_cnt,
+                "preAlarm": pre_cnt,
+                "alarm": alarm_cnt,
+                "heatAlert": heat_cnt,
+                "fault": fault_cnt,
+                "total": cnt,
+            },
+            "buckets": buckets,
+        }
+
     def clear(self):
         with self._lock:
             with closing(self._connect()) as conn:

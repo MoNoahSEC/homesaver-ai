@@ -3841,6 +3841,40 @@ table.hw-table th { font-size: 11px; color: var(--text-muted); text-transform: u
   .ai-modal-card { height: min(82dvh, 620px); }
 }
 
+.report-exec-line {
+  margin-top: 3px;
+  font-size: 12.6px;
+  font-weight: 600;
+  color: #4b5c57;
+  font-variant-numeric: tabular-nums;
+}
+.history-charts-grid.charts-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+}
+.chart-card-glass {
+  padding: 15px 16px 12px !important;
+  border-radius: 22px !important;
+  border: 1px solid rgba(25, 36, 33, 0.07) !important;
+  box-shadow: 0 8px 22px rgba(20, 30, 26, 0.045) !important;
+}
+.report-chart-wrap {
+  height: 196px;
+  min-height: 184px;
+  position: relative;
+}
+.panel-pastel-blue {
+  background: linear-gradient(155deg, #f2f6fc 0%, #ffffff 100%) !important;
+}
+.panel-pastel-peach {
+  background: linear-gradient(155deg, #fdf3ec 0%, #ffffff 100%) !important;
+}
+@media (max-width: 820px) {
+  .history-charts-grid.charts-2x2 { grid-template-columns: 1fr; gap: 11px; }
+  .report-chart-wrap { height: 188px; }
+}
+
 /* ==================== REFINED IN-APP HEADS-UP NOTIFICATION ==================== */
 .hs-notify-banner {
   border-radius: 26px;

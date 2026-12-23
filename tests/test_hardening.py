@@ -909,6 +909,44 @@ class HomeSaverHardeningTests(unittest.TestCase):
         self.assertNotIn("gemini-2.5-flash-preview-tts", found)
         self.assertEqual(found[0], "gemini-2.5-flash-lite")
 
+    # --- Exact SQLite Bucketed Daily / Weekly / Monthly Reports ---
+    def test_29_bucketed_reports_accuracy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = HistoryStore(os.path.join(tmp, "rep_test.db"))
+            samples = [
+                {"gas": 300, "base": 250, "thOn": 1500, "dhtOk": True, "tempC": 22.0, "humidity": 48, "safetyScore": 98},
+                {"gas": 1150, "base": 250, "thOn": 1500, "dhtOk": True, "tempC": 25.0, "humidity": 52, "safetyScore": 78},
+                {"gas": 1800, "base": 250, "thOn": 1500, "alarm": True, "dhtOk": True, "tempC": 29.0, "humidity": 60, "safetyScore": 25},
+                {"gas": 350, "base": 250, "thOn": 1500, "heatAlert": True, "dhtOk": True, "tempC": 46.0, "humidity": 40, "safetyScore": 35},
+                {"gas": 4095, "base": 250, "thOn": 1500, "fault": True, "dhtOk": False, "safetyScore": 50},
+            ]
+            for s in samples:
+                self.assertTrue(store.add_sample(metrics.coerce_telemetry(s), min_interval_sec=0.0))
+
+            r_day = store.bucketed_report("day", thresh=1500)
+            r_week = store.bucketed_report("week", thresh=1500)
+            r_month = store.bucketed_report("month", thresh=1500)
+
+            self.assertEqual(len(r_day["buckets"]), 24)
+            self.assertEqual(len(r_week["buckets"]), 7)
+            self.assertEqual(len(r_month["buckets"]), 30)
+            self.assertEqual(r_day["stats"]["count"], 5)
+            self.assertEqual(r_month["stats"]["count"], 5)
+            bd = r_day["breakdown"]
+            self.assertEqual(bd["total"], 5)
+            self.assertEqual(bd["safe"] + bd["elevated"] + bd["preAlarm"] + bd["alarm"] + bd["heatAlert"] + bd["fault"], 5)
+            self.assertGreaterEqual(bd["alarm"], 1)
+            self.assertGreaterEqual(bd["heatAlert"], 1)
+            self.assertGreaterEqual(bd["fault"], 1)
+
+        # Verify /api/history?period=month returns exact report schema
+        st_h, raw_h = self._req("GET", "/api/history?period=month", auth=True)
+        self.assertEqual(st_h, 200)
+        dh = json.loads(raw_h)
+        self.assertIn("report", dh)
+        self.assertEqual(len(dh["report"]["buckets"]), 30)
+        self.assertIn("breakdown", dh["report"])
+
 
 if __name__ == "__main__":
     unittest.main()

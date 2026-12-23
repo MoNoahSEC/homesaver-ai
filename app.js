@@ -1217,78 +1217,210 @@ function buildPlainEnglishSummary(st, period) {
   };
 }
 
+const _reportCache = {}; // { [period]: { ts, report, items } }
+
+async function fetchPeriodReport(period = state.historyPeriod || "day", force = false) {
+  const p = ["day", "week", "month"].includes(period) ? period : "day";
+  const cached = _reportCache[p];
+  if (!force && cached && (Date.now() - cached.ts) < 10000) {
+    return cached;
+  }
+  try {
+    const res = await apiFetch(`/api/history?period=${encodeURIComponent(p)}&limit=120`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const entry = {
+      ts: Date.now(),
+      report: data && data.report ? data.report : null,
+      items: data && Array.isArray(data.items) ? data.items : [],
+    };
+    _reportCache[p] = entry;
+    if (p === "day" && entry.items.length) state.history = entry.items;
+    if ((state.historyPeriod || "day") === p && $("view-logs") && $("view-logs").classList.contains("active")) {
+      renderHistoryView();
+    }
+    return entry;
+  } catch (_) {
+    return null;
+  }
+}
+
+function buildLocalBucketedReport(rows, period) {
+  const p = ["day", "week", "month"].includes(period) ? period : "day";
+  const thresh = Number(state.thresh) || 1500;
+  const elevTh = Math.round(thresh * 0.72);
+  const now = new Date();
+  const keys = [];
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (p === "day") {
+    for (let h = 0; h < 24; h++) keys.push(String(h).padStart(2, "0"));
+  } else {
+    const days = p === "week" ? 7 : 30;
+    const s0 = new Date(start.getTime() - (days - 1) * 86400000);
+    for (let i = 0; i < days; i++) {
+      const d = new Date(s0.getTime() + i * 86400000);
+      keys.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+    }
+  }
+  const map = {};
+  keys.forEach((k) => { map[k] = []; });
+  let safe = 0, elevated = 0, preAlarm = 0, alarm = 0, heatAlert = 0, fault = 0;
+  let sumAdc = 0, minAdc = Infinity, peakAdc = 0, peakTime = "--";
+  let tSum = 0, tCnt = 0, tMin = Infinity, tMax = -Infinity, hSum = 0, hCnt = 0;
+  let scSum = 0, scCnt = 0, lSum = 0, lCnt = 0;
+
+  rows.forEach((r) => {
+    const k = p === "day" ? String(r.time || "00").slice(0, 2) : String(r.date || "");
+    if (map[k]) map[k].push(r);
+    const adc = Number(r.adc) || 0;
+    sumAdc += adc;
+    if (adc < minAdc) minAdc = adc;
+    if (adc >= peakAdc) { peakAdc = adc; peakTime = p === "day" ? (r.time || "--") : `${String(r.date || "").slice(5)} ${String(r.time || "").slice(0, 5)}`; }
+    if (r.status === "ALARM" || r.status === "EMERGENCY" || adc >= thresh) alarm++;
+    else if (r.status === "HEAT ALERT") heatAlert++;
+    else if (r.status === "PRE-ALARM") preAlarm++;
+    else if (r.status === "FAULT") fault++;
+    else if (adc >= elevTh) elevated++;
+    else safe++;
+    if (typeof r.tempC === "number" && !Number.isNaN(r.tempC)) { tSum += r.tempC; tCnt++; if (r.tempC < tMin) tMin = r.tempC; if (r.tempC > tMax) tMax = r.tempC; }
+    if (typeof r.humidity === "number" && !Number.isNaN(r.humidity)) { hSum += r.humidity; hCnt++; }
+    if (typeof r.safetyScore === "number" && !Number.isNaN(r.safetyScore)) { scSum += r.safetyScore; scCnt++; }
+    if (typeof r.lightPct === "number" && !Number.isNaN(r.lightPct)) { lSum += r.lightPct; lCnt++; }
+  });
+
+  const buckets = keys.map((k) => {
+    const arr = map[k];
+    const lbl = p === "day" ? `${k}h` : k.slice(5);
+    if (!arr.length) return { key: k, label: lbl, count: 0, avgAdc: null, minAdc: null, maxAdc: null, avgScore: null, avgTemp: null, avgHum: null };
+    const adcs = arr.map((x) => Number(x.adc) || 0);
+    const temps = arr.filter((x) => typeof x.tempC === "number").map((x) => x.tempC);
+    const hums = arr.filter((x) => typeof x.humidity === "number").map((x) => x.humidity);
+    const scs = arr.filter((x) => typeof x.safetyScore === "number").map((x) => x.safetyScore);
+    return {
+      key: k, label: lbl, count: arr.length,
+      avgAdc: Math.round(adcs.reduce((a, b) => a + b, 0) / adcs.length),
+      minAdc: Math.min(...adcs), maxAdc: Math.max(...adcs),
+      avgScore: scs.length ? Math.round(scs.reduce((a, b) => a + b, 0) / scs.length) : 100,
+      avgTemp: temps.length ? Number((temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1)) : null,
+      avgHum: hums.length ? Math.round(hums.reduce((a, b) => a + b, 0) / hums.length) : null,
+    };
+  });
+  const cnt = rows.length;
+  return {
+    period: p, thresh,
+    stats: {
+      period: p, count: cnt, avg: cnt ? Math.round(sumAdc / cnt) : 0, min: cnt && minAdc !== Infinity ? minAdc : 0,
+      peak: peakAdc, peakTime, avgScore: scCnt ? Math.round(scSum / scCnt) : 0,
+      avgTemp: tCnt ? Number((tSum / tCnt).toFixed(1)) : null,
+      minTemp: tCnt ? Number(tMin.toFixed(1)) : null, maxTemp: tCnt ? Number(tMax.toFixed(1)) : null,
+      avgHumidity: hCnt ? Math.round(hSum / hCnt) : null,
+      avgLight: lCnt ? Math.round(lSum / lCnt) : null,
+      alarms: alarm + heatAlert, gasAlarms: alarm, heatAlerts: heatAlert, preAlarms: preAlarm, faults: fault,
+      activeDays: p === "day" ? (cnt ? 1 : 0) : buckets.filter((b) => b.count > 0).length,
+    },
+    breakdown: { safe, elevated, preAlarm, alarm, heatAlert, fault, total: cnt },
+    buckets,
+  };
+}
+
 function renderHistoryView() {
   const period = state.historyPeriod || "day";
-  const periodRows = getHistoryForPeriod(period);
-  const st = computeStatsForRows(periodRows);
-  $("repSamples").textContent = st.count;
-  $("repAvg").textContent = `${st.avg} ADC`;
-  $("repPeak").textContent = `${st.peak} ADC`;
-  $("repAlarms").textContent = st.alarms;
+  const cached = _reportCache[period];
+  if (!cached || (Date.now() - cached.ts) > 15000) {
+    fetchPeriodReport(period);
+  }
 
-  const summary = buildPlainEnglishSummary(st, period);
-  if ($("reportExecText")) $("reportExecText").textContent = summary.text;
-  setDiagBadge("reportGradeBadge", summary.grade, summary.cls);
-  if ($("repGasOverview")) $("repGasOverview").textContent = st.count ? `${st.avg} ADC avg · ${st.peak} peak` : "0 ADC avg · 0 peak";
+  const periodRows = (cached && cached.items && cached.items.length) ? cached.items : getHistoryForPeriod(period);
+  const report = (cached && cached.report) ? cached.report : buildLocalBucketedReport(periodRows, period);
+  const st = report.stats || {};
+  const bd = report.breakdown || {};
+  const cnt = Number(st.count || 0);
+
+  if ($("repSamples")) $("repSamples").textContent = cnt.toLocaleString();
+  if ($("repAvg")) $("repAvg").textContent = `${st.avg || 0} ADC`;
+  if ($("repPeak")) $("repPeak").textContent = `${st.peak || 0} ADC`;
+  if ($("repAlarms")) $("repAlarms").textContent = st.alarms || 0;
+
+  if ($("reportTitleCompact")) {
+    $("reportTitleCompact").textContent = period === "week" ? "7-Day Report" : (period === "month" ? "30-Day Report" : "Today's Report");
+  }
+
+  let grade = "No Data", cls = "offline";
+  if (cnt > 0) {
+    if ((st.alarms || 0) === 0 && (st.peak || 0) < (report.thresh || state.thresh) * 0.72) { grade = "SAFE"; cls = "ok"; }
+    else if ((st.alarms || 0) <= 2) { grade = "CAUTION"; cls = "warn"; }
+    else { grade = "ACTION"; cls = "fault"; }
+  }
+  setDiagBadge("reportGradeBadge", grade, cls);
+
+  if ($("reportExecText")) {
+    $("reportExecText").textContent = cnt
+      ? `${st.avgScore || 0}% Score · Peak ${st.peakTime || "--"} · ${st.activeDays || 0}d active`
+      : "No readings recorded in this period.";
+  }
+  if ($("repGasOverview")) $("repGasOverview").textContent = cnt ? `${st.avg} / ${st.peak} ADC` : "-- / -- ADC";
   if ($("repClimateOverview")) {
-    $("repClimateOverview").textContent = st.avgTemp !== null ? `${st.avgTemp}°C avg · ${st.avgHum ?? "--"}% RH` : "DHT11 Offline";
+    $("repClimateOverview").textContent = st.avgTemp !== null && st.avgTemp !== undefined
+      ? `${st.avgTemp}°C · ${st.avgHumidity ?? "--"}%`
+      : "DHT11 Offline";
   }
   if ($("repLightOverview")) {
-    $("repLightOverview").textContent = st.avgLight !== null ? `${st.avgLight}% avg · ${st.darkPct}% Night` : "--% avg";
+    $("repLightOverview").textContent = `${st.avgScore || 0}% · ${st.avgLight !== null && st.avgLight !== undefined ? st.avgLight + "%" : "--"}`;
   }
 
   if ($("periodDayBtn")) $("periodDayBtn").classList.toggle("active", period === "day");
   if ($("periodWeekBtn")) $("periodWeekBtn").classList.toggle("active", period === "week");
   if ($("periodMonthBtn")) $("periodMonthBtn").classList.toggle("active", period === "month");
-  if ($("periodSummaryHint")) $("periodSummaryHint").textContent = `${periodDisplayName(period)} • ${st.count} samples stored`;
+  if ($("periodSummaryHint")) $("periodSummaryHint").textContent = `${periodDisplayName(period)} · ${cnt.toLocaleString()} samples`;
+  if ($("gasChartMeta")) $("gasChartMeta").textContent = period === "day" ? "24h avg & peak range" : `Daily avg & peak (${period === "week" ? "7d" : "30d"})`;
+  if ($("climateChartMeta")) {
+    $("climateChartMeta").textContent = st.minTemp !== null && st.minTemp !== undefined
+      ? `${st.minTemp}°–${st.maxTemp}°C · ${st.avgHumidity ?? "--"}% RH`
+      : "DHT11 indoor";
+  }
+  if ($("scoreChartMeta")) $("scoreChartMeta").textContent = cnt ? `Avg ${st.avgScore || 0}/100` : "0–100 index";
 
   const filterMode = state.historyFilter || "alerts";
   if ($("filterAlertsBtn")) $("filterAlertsBtn").classList.toggle("active", filterMode === "alerts");
   if ($("filterAllBtn")) $("filterAllBtn").classList.toggle("active", filterMode === "all");
   if ($("historyFilterHint")) {
-    $("historyFilterHint").textContent = filterMode === "alerts"
-      ? `Showing alerts & active events for ${periodDisplayName(period)} (normal readings hidden)`
-      : `Showing latest 40 multi-sensor samples for ${periodDisplayName(period)}`;
+    $("historyFilterHint").textContent = filterMode === "alerts" ? "Alerts & active events only" : "Latest samples";
   }
 
   const tbody = $("historyTableBody");
   if (!periodRows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px">No samples recorded in this period yet. Connect ESP32 or enable Demo Sim.</td></tr>';
-    drawStreamChart("historyChart", Array(30).fill(0));
-    drawHistoryDistChart(periodRows);
-    return;
-  }
-
-  const filtered = filterMode === "alerts"
-    ? periodRows.filter(isImportantGasEvent)
-    : periodRows;
-
-  if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#2d7d53;font-weight:600;padding:20px">All clear — no gas alerts, heat warnings, or fan activations in this period.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px">No samples yet.</td></tr>';
   } else {
-    tbody.innerHTML = "";
-    filtered.slice(-40).reverse().forEach((r) => {
-      const isAlert = r.status === "ALARM" || r.status === "EMERGENCY" || r.status === "HEAT ALERT";
-      const tagCls = isAlert ? "alarm" : (r.adc >= state.thresh * 0.72 ? "ai" : "ble");
-      const label = isAlert ? r.status : (r.adc >= state.thresh * 0.72 ? "ELEVATED" : r.status);
-      const timeLabel = period === "day" ? r.time : `${(r.date || "").slice(5)} ${r.time}`;
-      const climTxt = typeof r.tempC === "number" ? `${r.tempC}°C / ${r.humidity ?? "--"}%` : "--";
-      const lightTxt = typeof r.lightPct === "number" ? `${r.lightPct}% (${r.lightState || "--"})` : "--";
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${escapeHtml(timeLabel)}</td>
-        <td><strong>${escapeHtml(r.adc)}</strong> <span style="color:var(--text-muted);font-size:11px">(~${escapeHtml(r.ppm)} ppm est.)</span></td>
-        <td>${escapeHtml(climTxt)}</td>
-        <td>${escapeHtml(lightTxt)}</td>
-        <td>${escapeHtml(r.fan || "OFF")} / ${escapeHtml(r.win || "CLOSED")}</td>
-        <td><span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span></td>
-      `;
-      tbody.appendChild(tr);
-    });
+    const filtered = filterMode === "alerts" ? periodRows.filter(isImportantGasEvent) : periodRows;
+    if (!filtered.length) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#2d7d53;font-weight:700;padding:18px">All clear — no alerts in this period.</td></tr>';
+    } else {
+      tbody.innerHTML = "";
+      filtered.slice(-40).reverse().forEach((r) => {
+        const isAlert = r.status === "ALARM" || r.status === "EMERGENCY" || r.status === "HEAT ALERT";
+        const tagCls = isAlert ? "alarm" : (r.adc >= state.thresh * 0.72 ? "ai" : "ble");
+        const label = isAlert ? r.status : (r.adc >= state.thresh * 0.72 ? "ELEVATED" : r.status);
+        const timeLabel = period === "day" ? r.time : `${(r.date || "").slice(5)} ${r.time}`;
+        const climTxt = typeof r.tempC === "number" ? `${r.tempC}°C / ${r.humidity ?? "--"}%` : "--";
+        const lightTxt = typeof r.lightPct === "number" ? `${r.lightPct}%` : "--";
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${escapeHtml(timeLabel)}</td>
+          <td><strong>${escapeHtml(r.adc)}</strong></td>
+          <td>${escapeHtml(climTxt)}</td>
+          <td>${escapeHtml(lightTxt)}</td>
+          <td>${escapeHtml(r.fan || "OFF")} / ${escapeHtml(r.win || "CLOSED")}</td>
+          <td><span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span></td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
   }
 
-  drawStreamChart("historyChart", periodRows.slice(-80).map((r) => r.adc));
-  drawHistoryDistChart(periodRows);
+  drawGasBucketChart(report);
+  drawHistoryDistChart(periodRows, bd);
+  drawClimateBucketChart(report);
+  drawScoreBucketChart(report);
 }
 
 function buildReportTrendSvg(rows, thresh) {
@@ -2144,75 +2276,315 @@ function drawStreamChart(canvasId, points) {
   }
 }
 
-function drawHistoryDistChart(rowsInput = null) {
-  const canvas = $("historyDistChart");
-  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
+function _prepCanvas(id) {
+  const canvas = $(id);
+  if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return null;
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
   }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
 
-  const rows = Array.isArray(rowsInput) ? rowsInput : getHistoryForPeriod();
-  const total = rows.length;
-  let safe = 0;
-  let elevated = 0;
-  let alarm = 0;
-  rows.forEach((r) => {
-    if (r.status === "ALARM" || r.adc >= state.thresh) alarm++;
-    else if (r.adc >= state.thresh * 0.72) elevated++;
-    else safe++;
+function drawGasBucketChart(report) {
+  const prep = _prepCanvas("historyChart");
+  if (!prep || !report) return;
+  const { ctx, w, h } = prep;
+  const buckets = Array.isArray(report.buckets) ? report.buckets : [];
+  const thresh = Number(report.thresh || state.thresh || 1500);
+  const active = buckets.filter((b) => b.count > 0 && b.avgAdc !== null);
+  const maxVal = Math.max(thresh * 1.18, ...active.map((b) => b.maxAdc || 0), 800);
+
+  const padL = 40, padR = 12, padT = 16, padB = 24;
+  const plotW = Math.max(10, w - padL - padR);
+  const plotH = Math.max(10, h - padT - padB);
+  const xOf = (i) => padL + (buckets.length <= 1 ? plotW / 2 : (i / (buckets.length - 1)) * plotW);
+  const yOf = (v) => padT + plotH - (Math.min(Math.max(0, v), maxVal) / maxVal) * plotH;
+
+  // Horizontal grid + Y labels
+  ctx.strokeStyle = "rgba(35, 32, 38, 0.08)";
+  ctx.fillStyle = "#6c7874";
+  ctx.font = "600 9.5px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  [0, 0.5, 1].forEach((f) => {
+    const val = Math.round(maxVal * f);
+    const y = yOf(val);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(String(val), padL - 6, y + 3);
   });
 
-  const hint = $("distSummaryHint");
-  if (hint) hint.textContent = total ? `${Math.round((safe / total) * 100)}% Safe` : "No samples yet";
+  // Dashed alarm threshold
+  const ty = yOf(thresh);
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(214, 76, 68, 0.72)";
+  ctx.lineWidth = 1.25;
+  ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(w - padR, ty); ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "#c43830";
+  ctx.font = "700 9px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText(`Limit ${thresh}`, w - padR - 2, Math.max(padT + 9, ty - 4));
 
-  const items = [
-    { label: "Safe Air", count: safe, color: "#7ba59e", bg: "#dce9e6" },
-    { label: "Elevated", count: elevated, color: "#e5ac8c", bg: "#f4e5dc" },
-    { label: "Gas Alarm", count: alarm, color: "#d64c44", bg: "#f6dedd" },
+  // X-axis sparse labels
+  const stepLbl = buckets.length > 14 ? Math.ceil(buckets.length / 6) : Math.max(1, Math.ceil(buckets.length / 6));
+  ctx.fillStyle = "#6c7874";
+  ctx.font = "600 9.5px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  buckets.forEach((b, i) => {
+    if (i === 0 || i === buckets.length - 1 || i % stepLbl === 0) {
+      ctx.fillText(b.label, xOf(i), h - 7);
+    }
+  });
+
+  if (!active.length) {
+    ctx.fillStyle = "#7a8783";
+    ctx.font = "600 11.5px system-ui, sans-serif";
+    ctx.fillText("No readings yet", padL + plotW / 2, padT + plotH / 2);
+    return;
+  }
+
+  // Min-Max shaded peak range band
+  const pts = buckets.map((b, i) => (b.count > 0 ? { x: xOf(i), avg: yOf(b.avgAdc), hi: yOf(b.maxAdc), lo: yOf(b.minAdc), b } : null)).filter(Boolean);
+  if (pts.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].hi);
+    pts.forEach((p) => ctx.lineTo(p.x, p.hi));
+    for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i].x, pts[i].lo);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(240, 138, 93, 0.18)";
+    ctx.fill();
+  }
+
+  // Average area fill
+  if (pts.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, padT + plotH);
+    pts.forEach((p) => ctx.lineTo(p.x, p.avg));
+    ctx.lineTo(pts[pts.length - 1].x, padT + plotH);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+    g.addColorStop(0, "rgba(82, 59, 86, 0.24)");
+    g.addColorStop(1, "rgba(82, 59, 86, 0.02)");
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+
+  // Average line
+  ctx.beginPath();
+  pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.x, p.avg); else ctx.lineTo(p.x, p.avg); });
+  ctx.strokeStyle = "#523b56";
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  // Dots (highlight peak in coral!)
+  let peakPt = pts[0];
+  pts.forEach((p) => { if ((p.b.maxAdc || 0) > (peakPt.b.maxAdc || 0)) peakPt = p; });
+  pts.forEach((p) => {
+    const isPeak = p === peakPt;
+    ctx.beginPath();
+    ctx.arc(p.x, isPeak ? p.hi : p.avg, isPeak ? 4.5 : 2.6, 0, Math.PI * 2);
+    ctx.fillStyle = isPeak ? "#f08a5d" : "#523b56";
+    ctx.fill();
+    if (isPeak) { ctx.lineWidth = 2; ctx.strokeStyle = "#ffffff"; ctx.stroke(); }
+  });
+}
+
+function drawHistoryDistChart(rowsInput = null, breakdownInput = null) {
+  const prep = _prepCanvas("historyDistChart");
+  if (!prep) return;
+  const { ctx, w, h } = prep;
+  let safe = 0, elevated = 0, preAlarm = 0, alarm = 0, heatAlert = 0, fault = 0, total = 0;
+
+  if (breakdownInput && typeof breakdownInput.total === "number") {
+    safe = breakdownInput.safe || 0;
+    elevated = breakdownInput.elevated || 0;
+    preAlarm = breakdownInput.preAlarm || 0;
+    alarm = breakdownInput.alarm || 0;
+    heatAlert = breakdownInput.heatAlert || 0;
+    fault = breakdownInput.fault || 0;
+    total = breakdownInput.total || 0;
+  } else {
+    const rows = Array.isArray(rowsInput) ? rowsInput : getHistoryForPeriod();
+    total = rows.length;
+    rows.forEach((r) => {
+      if (r.status === "ALARM" || r.status === "EMERGENCY" || r.adc >= state.thresh) alarm++;
+      else if (r.status === "HEAT ALERT") heatAlert++;
+      else if (r.status === "PRE-ALARM") preAlarm++;
+      else if (r.status === "FAULT") fault++;
+      else if (r.adc >= state.thresh * 0.72) elevated++;
+      else safe++;
+    });
+  }
+
+  const safePct = total ? Math.round((safe / total) * 100) : 0;
+  const hint = $("distSummaryHint");
+  if (hint) hint.textContent = total ? `${safePct}% Safe` : "No samples";
+
+  const segments = [
+    { label: "Safe", count: safe, color: "#5d978e" },
+    { label: "Elevated", count: elevated, color: "#e5ac8c" },
+    { label: "Pre-Alarm", count: preAlarm, color: "#d9923b" },
+    { label: "Gas Alarm", count: alarm, color: "#d64c44" },
+    { label: "Heat", count: heatAlert, color: "#c95b36" },
+    { label: "Fault", count: fault, color: "#7d7288" },
   ];
 
-  const padX = 8;
-  const rowH = (h - 22) / 3;
-  const barW = w - padX * 2;
+  // Left: Sleek Donut Ring
+  const r = Math.min(w * 0.24, h * 0.36, 58);
+  const cx = Math.max(r + 18, w * 0.28);
+  const cy = h * 0.5;
+  const lw = Math.max(12, r * 0.32);
 
-  items.forEach((it, idx) => {
-    const y = 12 + idx * rowH;
-    const pct = total ? Math.round((it.count / total) * 100) : 0;
+  if (!total) {
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "#dce7e3"; ctx.lineWidth = lw; ctx.stroke();
+  } else {
+    let startA = -Math.PI / 2;
+    segments.forEach((seg) => {
+      if (!seg.count) return;
+      const sweep = (seg.count / total) * Math.PI * 2;
+      ctx.beginPath(); ctx.arc(cx, cy, r, startA, startA + sweep);
+      ctx.strokeStyle = seg.color; ctx.lineWidth = lw; ctx.lineCap = "butt"; ctx.stroke();
+      startA += sweep;
+    });
+  }
+  ctx.fillStyle = "#192421";
+  ctx.font = "800 20px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(total ? `${safePct}%` : "--", cx, cy + 5);
+  ctx.fillStyle = "#62736e";
+  ctx.font = "700 9.5px system-ui, sans-serif";
+  ctx.fillText("SAFE", cx, cy + 18);
 
-    ctx.fillStyle = "#232026";
-    ctx.font = "700 12px system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText(it.label, padX, y + 12);
-
-    ctx.fillStyle = "#5d6169";
-    ctx.font = "700 11.5px system-ui, sans-serif";
+  // Right: Compact Clean Legend
+  const lx = cx + r + 24;
+  const rowH = Math.min(24, (h - 24) / segments.length);
+  const topY = cy - (segments.length * rowH) / 2 + 8;
+  ctx.textAlign = "left";
+  segments.forEach((seg, i) => {
+    const y = topY + i * rowH;
+    const pct = total ? Math.round((seg.count / total) * 100) : 0;
+    ctx.fillStyle = seg.color;
+    ctx.beginPath(); ctx.roundRect(lx, y - 4, 10, 10, 3); ctx.fill();
+    ctx.fillStyle = "#23302c";
+    ctx.font = "700 11px system-ui, sans-serif";
+    ctx.fillText(seg.label, lx + 16, y + 5);
+    ctx.fillStyle = "#5c6c67";
+    ctx.font = "700 10.5px system-ui, sans-serif";
     ctx.textAlign = "right";
-    ctx.fillText(`${pct}% (${it.count})`, w - padX, y + 12);
+    ctx.fillText(`${pct}%`, w - 10, y + 5);
+    ctx.textAlign = "left";
+  });
+}
 
-    const trackY = y + 20;
-    const trackH = 14;
-    const r = 7;
-    ctx.fillStyle = it.bg;
+function drawClimateBucketChart(report) {
+  const prep = _prepCanvas("historyClimateChart");
+  if (!prep || !report) return;
+  const { ctx, w, h } = prep;
+  const buckets = Array.isArray(report.buckets) ? report.buckets : [];
+  const tPts = buckets.map((b, i) => (b.avgTemp !== null && b.avgTemp !== undefined ? { i, v: b.avgTemp } : null)).filter(Boolean);
+  const hPts = buckets.map((b, i) => (b.avgHum !== null && b.avgHum !== undefined ? { i, v: b.avgHum } : null)).filter(Boolean);
+
+  const padL = 34, padR = 34, padT = 18, padB = 24;
+  const plotW = Math.max(10, w - padL - padR);
+  const plotH = Math.max(10, h - padT - padB);
+  const xOf = (i) => padL + (buckets.length <= 1 ? plotW / 2 : (i / (buckets.length - 1)) * plotW);
+
+  const minT = tPts.length ? Math.floor(Math.min(...tPts.map((p) => p.v)) - 2) : 10;
+  const maxT = tPts.length ? Math.ceil(Math.max(...tPts.map((p) => p.v)) + 2) : 40;
+  const yT = (v) => padT + plotH - ((v - minT) / Math.max(1, maxT - minT)) * plotH;
+  const yH = (v) => padT + plotH - (Math.min(100, Math.max(0, v)) / 100) * plotH;
+
+  ctx.strokeStyle = "rgba(35, 32, 38, 0.08)";
+  [0, 0.5, 1].forEach((f) => {
+    const y = padT + plotH * (1 - f);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillStyle = "#b5562b"; ctx.font = "700 9px system-ui, sans-serif"; ctx.textAlign = "right";
+    ctx.fillText(`${Math.round(minT + (maxT - minT) * f)}°`, padL - 5, y + 3);
+    ctx.fillStyle = "#526a94"; ctx.textAlign = "left";
+    ctx.fillText(`${Math.round(f * 100)}%`, w - padR + 5, y + 3);
+  });
+
+  const stepLbl = Math.max(1, Math.ceil(buckets.length / 6));
+  ctx.fillStyle = "#6c7874"; ctx.font = "600 9.5px system-ui, sans-serif"; ctx.textAlign = "center";
+  buckets.forEach((b, i) => { if (i === 0 || i === buckets.length - 1 || i % stepLbl === 0) ctx.fillText(b.label, xOf(i), h - 7); });
+
+  if (!tPts.length && !hPts.length) {
+    ctx.fillStyle = "#7a8783"; ctx.font = "600 11.5px system-ui, sans-serif";
+    ctx.fillText("No DHT11 data", padL + plotW / 2, padT + plotH / 2);
+    return;
+  }
+
+  if (hPts.length) {
     ctx.beginPath();
-    ctx.roundRect(padX, trackY, barW, trackH, r);
-    ctx.fill();
+    hPts.forEach((p, idx) => { const x = xOf(p.i), y = yH(p.v); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.strokeStyle = "#6d84b0"; ctx.lineWidth = 2.2; ctx.lineJoin = "round"; ctx.stroke();
+    hPts.forEach((p) => { ctx.beginPath(); ctx.arc(xOf(p.i), yH(p.v), 2.5, 0, Math.PI * 2); ctx.fillStyle = "#6d84b0"; ctx.fill(); });
+  }
+  if (tPts.length) {
+    ctx.beginPath();
+    tPts.forEach((p, idx) => { const x = xOf(p.i), y = yT(p.v); if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+    ctx.strokeStyle = "#e0754a"; ctx.lineWidth = 2.4; ctx.lineJoin = "round"; ctx.stroke();
+    tPts.forEach((p) => { ctx.beginPath(); ctx.arc(xOf(p.i), yT(p.v), 2.7, 0, Math.PI * 2); ctx.fillStyle = "#e0754a"; ctx.fill(); });
+  }
 
-    const fillW = total ? Math.max(pct > 0 ? 14 : 0, (barW * pct) / 100) : 0;
-    if (fillW > 0) {
-      ctx.fillStyle = it.color;
+  // Tiny inline legend
+  ctx.font = "700 9.5px system-ui, sans-serif"; ctx.textAlign = "left";
+  ctx.fillStyle = "#e0754a"; ctx.fillText("● Temp °C", padL + 2, 11);
+  ctx.fillStyle = "#6d84b0"; ctx.fillText("● Humidity %", padL + 66, 11);
+}
+
+function drawScoreBucketChart(report) {
+  const prep = _prepCanvas("historyScoreChart");
+  if (!prep || !report) return;
+  const { ctx, w, h } = prep;
+  const buckets = Array.isArray(report.buckets) ? report.buckets : [];
+  const padL = 30, padR = 10, padT = 16, padB = 24;
+  const plotW = Math.max(10, w - padL - padR);
+  const plotH = Math.max(10, h - padT - padB);
+  const slotW = plotW / Math.max(1, buckets.length);
+  const barW = Math.max(3, Math.min(20, slotW * 0.64));
+
+  ctx.strokeStyle = "rgba(35, 32, 38, 0.08)";
+  ctx.fillStyle = "#6c7874"; ctx.font = "600 9.5px system-ui, sans-serif"; ctx.textAlign = "right";
+  [0, 50, 100].forEach((val) => {
+    const y = padT + plotH - (val / 100) * plotH;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(String(val), padL - 5, y + 3);
+  });
+
+  const stepLbl = Math.max(1, Math.ceil(buckets.length / 6));
+  let any = false;
+  buckets.forEach((b, i) => {
+    const cx = padL + i * slotW + slotW / 2;
+    if (i === 0 || i === buckets.length - 1 || i % stepLbl === 0) {
+      ctx.fillStyle = "#6c7874"; ctx.font = "600 9px system-ui, sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(b.label, cx, h - 7);
+    }
+    if (b.count > 0 && b.avgScore !== null) {
+      any = true;
+      const sc = Math.max(0, Math.min(100, b.avgScore));
+      const bh = Math.max(4, (sc / 100) * plotH);
+      const y = padT + plotH - bh;
+      ctx.fillStyle = sc >= 80 ? "#5d978e" : (sc >= 50 ? "#d9923b" : "#d64c44");
       ctx.beginPath();
-      ctx.roundRect(padX, trackY, fillW, trackH, r);
+      ctx.roundRect(cx - barW / 2, y, barW, bh, Math.min(5, barW / 2));
       ctx.fill();
     }
   });
-  ctx.textAlign = "left";
+  if (!any) {
+    ctx.fillStyle = "#7a8783"; ctx.font = "600 11.5px system-ui, sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("No score data yet", padL + plotW / 2, padT + plotH / 2);
+  }
 }
 
 function drawChatChartCanvas(canvas, chartData) {
@@ -4022,6 +4394,7 @@ function bindEvents() {
       $(id).addEventListener("click", () => {
         state.historyPeriod = period;
         renderHistoryView();
+        fetchPeriodReport(period, true);
       });
     }
   });

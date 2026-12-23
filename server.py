@@ -2824,8 +2824,11 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 except ValueError:
                     self._send_json({"error": "Invalid pagination parameters"}, status=400)
                     return
+                with SYNC_LOCK:
+                    cur_th = int((SHARED_STATE["telemetry"] or {}).get("thresh") or metrics.DEFAULT_THRESH_ON)
                 res = HISTORY_STORE.query(period=period, limit=limit, offset=offset)
                 res["todayStats"] = HISTORY_STORE.today_stats()
+                res["report"] = HISTORY_STORE.bucketed_report(period=period, thresh=cur_th)
                 self._send_json(res)
                 return
 
