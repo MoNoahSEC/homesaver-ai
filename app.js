@@ -1388,14 +1388,18 @@ function renderHistoryView() {
   }
 
   const tbody = $("historyTableBody");
+  const mobileList = $("historyMobileCards");
   if (!periodRows.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px">No samples yet.</td></tr>';
+    if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px">No samples yet.</td></tr>';
+    if (mobileList) mobileList.innerHTML = '<div class="lec-empty">No samples recorded yet.</div>';
   } else {
     const filtered = filterMode === "alerts" ? periodRows.filter(isImportantGasEvent) : periodRows;
     if (!filtered.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#2d7d53;font-weight:700;padding:18px">All clear — no alerts in this period.</td></tr>';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#2d7d53;font-weight:700;padding:18px">All clear — no alerts in this period.</td></tr>';
+      if (mobileList) mobileList.innerHTML = '<div class="lec-empty safe">All clear — no alerts in this period.</div>';
     } else {
-      tbody.innerHTML = "";
+      if (tbody) tbody.innerHTML = "";
+      if (mobileList) mobileList.innerHTML = "";
       filtered.slice(-40).reverse().forEach((r) => {
         const isAlert = r.status === "ALARM" || r.status === "EMERGENCY" || r.status === "HEAT ALERT";
         const tagCls = isAlert ? "alarm" : (r.adc >= state.thresh * 0.72 ? "ai" : "ble");
@@ -1403,16 +1407,39 @@ function renderHistoryView() {
         const timeLabel = period === "day" ? r.time : `${(r.date || "").slice(5)} ${r.time}`;
         const climTxt = typeof r.tempC === "number" ? `${r.tempC}°C / ${r.humidity ?? "--"}%` : "--";
         const lightTxt = typeof r.lightPct === "number" ? `${r.lightPct}%` : "--";
-        const tr = document.createElement("tr");
-        tr.innerHTML = `
-          <td>${escapeHtml(timeLabel)}</td>
-          <td><strong>${escapeHtml(r.adc)}</strong></td>
-          <td>${escapeHtml(climTxt)}</td>
-          <td>${escapeHtml(lightTxt)}</td>
-          <td>${escapeHtml(r.fan || "OFF")} / ${escapeHtml(r.win || "CLOSED")}</td>
-          <td><span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span></td>
-        `;
-        tbody.appendChild(tr);
+        if (tbody) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>${escapeHtml(timeLabel)}</td>
+            <td><strong>${escapeHtml(r.adc)}</strong></td>
+            <td>${escapeHtml(climTxt)}</td>
+            <td>${escapeHtml(lightTxt)}</td>
+            <td>${escapeHtml(r.fan || "OFF")} / ${escapeHtml(r.win || "CLOSED")}</td>
+            <td><span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span></td>
+          `;
+          tbody.appendChild(tr);
+        }
+        if (mobileList) {
+          const card = document.createElement("div");
+          card.className = "log-event-card" + (isAlert ? " is-alert" : "");
+          card.innerHTML = `
+            <div class="lec-top">
+              <span class="log-tag ${escapeHtml(tagCls)}">${escapeHtml(label)}</span>
+              <span class="lec-time">${escapeHtml(timeLabel)}</span>
+            </div>
+            <div class="lec-mid">
+              <span class="lec-gas">${escapeHtml(r.adc)} ADC</span>
+              <span class="lec-ppm">~${escapeHtml(r.ppm ?? 0)} ppm</span>
+            </div>
+            <div class="lec-meta">
+              <span class="lec-chip">${escapeHtml(climTxt)}</span>
+              <span class="lec-chip">Light ${escapeHtml(lightTxt)}</span>
+              <span class="lec-chip">Fan ${escapeHtml(r.fan || "OFF")}</span>
+              <span class="lec-chip">Win ${escapeHtml(r.win || "CLOSED")}</span>
+            </div>
+          `;
+          mobileList.appendChild(card);
+        }
       });
     }
   }
@@ -2438,11 +2465,12 @@ function drawHistoryDistChart(rowsInput = null, breakdownInput = null) {
     { label: "Fault", count: fault, color: "#7d7288" },
   ];
 
-  // Left: Sleek Donut Ring
-  const r = Math.min(w * 0.24, h * 0.36, 58);
-  const cx = Math.max(r + 18, w * 0.28);
+  // Responsive Donut Ring (zero legend collision even on 280px narrow phones!)
+  const isNarrow = w < 350;
+  const r = isNarrow ? Math.min(w * 0.175, h * 0.31, 44) : Math.min(w * 0.22, h * 0.36, 56);
+  const cx = Math.max(r + 12, isNarrow ? w * 0.24 : w * 0.27);
   const cy = h * 0.5;
-  const lw = Math.max(12, r * 0.32);
+  const lw = Math.max(10, r * 0.31);
 
   if (!total) {
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -2458,30 +2486,30 @@ function drawHistoryDistChart(rowsInput = null, breakdownInput = null) {
     });
   }
   ctx.fillStyle = "#192421";
-  ctx.font = "800 20px system-ui, sans-serif";
+  ctx.font = `800 ${isNarrow ? 15 : 19}px system-ui, sans-serif`;
   ctx.textAlign = "center";
-  ctx.fillText(total ? `${safePct}%` : "--", cx, cy + 5);
+  ctx.fillText(total ? `${safePct}%` : "--", cx, cy + 4);
   ctx.fillStyle = "#62736e";
-  ctx.font = "700 9.5px system-ui, sans-serif";
-  ctx.fillText("SAFE", cx, cy + 18);
+  ctx.font = `700 ${isNarrow ? 8.5 : 9.5}px system-ui, sans-serif`;
+  ctx.fillText("SAFE", cx, cy + (isNarrow ? 14 : 17));
 
   // Right: Compact Clean Legend
-  const lx = cx + r + 24;
-  const rowH = Math.min(24, (h - 24) / segments.length);
-  const topY = cy - (segments.length * rowH) / 2 + 8;
+  const lx = cx + r + (isNarrow ? 16 : 22);
+  const rowH = Math.min(isNarrow ? 21 : 24, (h - 20) / segments.length);
+  const topY = cy - (segments.length * rowH) / 2 + 7;
   ctx.textAlign = "left";
   segments.forEach((seg, i) => {
     const y = topY + i * rowH;
     const pct = total ? Math.round((seg.count / total) * 100) : 0;
     ctx.fillStyle = seg.color;
-    ctx.beginPath(); ctx.roundRect(lx, y - 4, 10, 10, 3); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(lx, y - 4, 9, 9, 3); ctx.fill();
     ctx.fillStyle = "#23302c";
-    ctx.font = "700 11px system-ui, sans-serif";
-    ctx.fillText(seg.label, lx + 16, y + 5);
+    ctx.font = `700 ${isNarrow ? 10 : 11}px system-ui, sans-serif`;
+    ctx.fillText(seg.label, lx + 14, y + 4);
     ctx.fillStyle = "#5c6c67";
-    ctx.font = "700 10.5px system-ui, sans-serif";
+    ctx.font = `700 ${isNarrow ? 9.8 : 10.5}px system-ui, sans-serif`;
     ctx.textAlign = "right";
-    ctx.fillText(`${pct}%`, w - 10, y + 5);
+    ctx.fillText(`${pct}%`, w - 6, y + 4);
     ctx.textAlign = "left";
   });
 }

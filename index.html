@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json?v=10" />
   <link rel="apple-touch-icon" href="icon-192.png?v=8" />
   <link rel="icon" type="image/png" href="icon-192.png?v=8" />
-  <link rel="stylesheet" href="styles.css?v=42" />
+  <link rel="stylesheet" href="styles.css?v=43" />
   <script type="module" src="https://unpkg.com/esp-web-tools@10.0.1/dist/web/install-button.js?module"></script>
 </head>
 <body>
@@ -963,137 +963,131 @@
         </div>
       </section>
 
-      <!-- ================= VIEW 4: GAS HISTORY & REPORTS ================= -->
+      <!-- ================= VIEW 4: GAS HISTORY & REPORTS (MOBILE-FIRST REBUILD) ================= -->
       <section class="view" id="view-logs">
         <div class="mindnest-stage">
-          <div class="hero-banner compact-sub">
+          <div class="hero-banner compact-sub logs-hero">
             <div class="hero-left">
-              <h1 class="hero-title" style="font-size:24px">Gas History &amp; Reports</h1>
-              <p class="hero-sub">Live analytics, safety breakdown, CSV export, and printable report</p>
+              <h1 class="hero-title">History &amp; Reports</h1>
+              <p class="hero-sub" id="periodSummaryHint">Exact SQLite analytics · 24h / 7d / 30d</p>
             </div>
-            <div class="btn-row" style="position:relative;z-index:2">
+            <div class="logs-hero-actions" style="position:relative;z-index:2">
               <button class="pill-btn" id="exportCsvBtn" type="button">CSV</button>
-              <button class="pill-btn plum" id="printReportBtn" type="button">Safety Report</button>
+              <button class="pill-btn plum" id="printReportBtn" type="button">Report</button>
               <button class="pill-btn" id="clearHistoryBtn" type="button">Clear</button>
             </div>
           </div>
 
-          <div class="mindnest-sheet">
-            <div class="section-row" style="margin-bottom:0">
-              <div>
-                <span class="section-title" style="font-size:15px">Report Period</span>
-                <div class="section-hint" id="periodSummaryHint">Daily, Weekly (7D) &amp; Monthly (30D) analytics</div>
-              </div>
-              <div class="seg-group" role="group" aria-label="History Period">
-                <button class="profile-pill active" id="periodDayBtn" type="button">Today</button>
-                <button class="profile-pill" id="periodWeekBtn" type="button">Weekly</button>
-                <button class="profile-pill" id="periodMonthBtn" type="button">Monthly</button>
-              </div>
+          <div class="mindnest-sheet logs-sheet">
+            <!-- Full-Width iOS-Style Segmented Period Switcher -->
+            <div class="seg-group logs-period-seg" role="group" aria-label="History Period">
+              <button class="profile-pill active" id="periodDayBtn" type="button">Today</button>
+              <button class="profile-pill" id="periodWeekBtn" type="button">Weekly</button>
+              <button class="profile-pill" id="periodMonthBtn" type="button">Monthly</button>
             </div>
 
-            <!-- COMPACT VISUAL SUMMARY STRIP (Zero Clutter · Exact SQLite KPIs) -->
-            <div class="panel-card report-exec-card" id="reportExecCard">
-              <div class="report-exec-head" style="align-items:center">
+            <!-- Compact Live Snapshot Card (Zero Clutter) -->
+            <div class="logs-snapshot-card" id="reportExecCard">
+              <div class="logs-snap-head">
                 <div style="min-width:0">
-                  <span class="section-title" style="font-size:15px" id="reportTitleCompact">Daily Snapshot</span>
-                  <div class="report-exec-line" id="reportExecText">No samples yet.</div>
+                  <div class="logs-snap-title" id="reportTitleCompact">Today's Report</div>
+                  <div class="logs-snap-meta" id="reportExecText">No readings recorded yet.</div>
                 </div>
                 <span class="diag-badge offline" id="reportGradeBadge">No Data</span>
               </div>
-              <div class="report-sensor-strip">
-                <div class="report-sensor-pill">
-                  <span class="rsp-label">Gas (Avg / Peak)</span>
-                  <strong class="rsp-val" id="repGasOverview">-- / -- ADC</strong>
+
+              <div class="logs-kpi-grid">
+                <div class="logs-kpi kpi-blue">
+                  <span class="logs-kpi-lbl">Samples</span>
+                  <strong class="logs-kpi-val" id="repSamples">0</strong>
                 </div>
-                <div class="report-sensor-pill">
-                  <span class="rsp-label">Climate (Temp / RH)</span>
-                  <strong class="rsp-val" id="repClimateOverview">--°C · --%</strong>
+                <div class="logs-kpi kpi-sage">
+                  <span class="logs-kpi-lbl">Avg Gas</span>
+                  <strong class="logs-kpi-val" id="repAvg">0 ADC</strong>
                 </div>
-                <div class="report-sensor-pill">
-                  <span class="rsp-label">Avg Score &amp; Light</span>
-                  <strong class="rsp-val" id="repLightOverview">--% · --%</strong>
+                <div class="logs-kpi kpi-peach">
+                  <span class="logs-kpi-lbl">Peak Gas</span>
+                  <strong class="logs-kpi-val" id="repPeak">0 ADC</strong>
                 </div>
+                <div class="logs-kpi kpi-plum">
+                  <span class="logs-kpi-lbl">Alarms</span>
+                  <strong class="logs-kpi-val" id="repAlarms">0</strong>
+                </div>
+              </div>
+
+              <div class="logs-micro-row">
+                <span class="logs-micro-pill"><span>Gas</span> <strong id="repGasOverview">-- / --</strong></span>
+                <span class="logs-micro-pill"><span>Climate</span> <strong id="repClimateOverview">--°C · --%</strong></span>
+                <span class="logs-micro-pill"><span>Score</span> <strong id="repLightOverview">--% · --%</strong></span>
               </div>
             </div>
 
-            <div class="stats-strip">
-              <div class="stat-box stat-blue">
-                <div class="stat-label">Samples</div>
-                <div class="stat-num" id="repSamples">0</div>
-              </div>
-              <div class="stat-box stat-sage">
-                <div class="stat-label">Avg Gas</div>
-                <div class="stat-num" id="repAvg">0 ADC</div>
-              </div>
-              <div class="stat-box stat-peach">
-                <div class="stat-label">Peak Gas</div>
-                <div class="stat-num" id="repPeak">0 ADC</div>
-              </div>
-              <div class="stat-box stat-plum">
-                <div class="stat-label">Alarms</div>
-                <div class="stat-num" id="repAlarms">0</div>
-              </div>
-            </div>
-
-            <div class="history-charts-grid charts-2x2">
-              <div class="panel-card chart-card-glass">
-                <div class="section-row" style="margin-bottom:4px">
-                  <span class="section-title" style="font-size:14.5px">Gas Trend &amp; Peak</span>
-                  <span class="section-hint" id="gasChartMeta">Hourly avg &amp; peak</span>
+            <!-- 4 Responsive Retina Pastel Charts -->
+            <div class="logs-charts-grid">
+              <div class="logs-chart-card">
+                <div class="logs-chart-head">
+                  <span class="logs-chart-title">Gas Trend &amp; Peak</span>
+                  <span class="logs-chart-hint" id="gasChartMeta">24h avg &amp; peak</span>
                 </div>
-                <div class="chart-wrap report-chart-wrap">
+                <div class="logs-chart-canvas-wrap">
                   <canvas id="historyChart"></canvas>
                 </div>
               </div>
 
-              <div class="panel-card panel-pastel-sage chart-card-glass">
-                <div class="section-row" style="margin-bottom:4px">
-                  <span class="section-title" style="font-size:14.5px">Safety Breakdown</span>
-                  <span class="section-hint" id="distSummaryHint">--% Safe</span>
+              <div class="logs-chart-card logs-tint-sage">
+                <div class="logs-chart-head">
+                  <span class="logs-chart-title">Safety Breakdown</span>
+                  <span class="logs-chart-hint" id="distSummaryHint">--% Safe</span>
                 </div>
-                <div class="chart-wrap report-chart-wrap">
+                <div class="logs-chart-canvas-wrap logs-donut-wrap">
                   <canvas id="historyDistChart"></canvas>
                 </div>
               </div>
 
-              <div class="panel-card panel-pastel-blue chart-card-glass">
-                <div class="section-row" style="margin-bottom:4px">
-                  <span class="section-title" style="font-size:14.5px">Temp &amp; Humidity</span>
-                  <span class="section-hint" id="climateChartMeta">DHT11 indoor</span>
+              <div class="logs-chart-card logs-tint-blue">
+                <div class="logs-chart-head">
+                  <span class="logs-chart-title">Temp &amp; Humidity</span>
+                  <span class="logs-chart-hint" id="climateChartMeta">DHT11 indoor</span>
                 </div>
-                <div class="chart-wrap report-chart-wrap">
+                <div class="logs-chart-canvas-wrap">
                   <canvas id="historyClimateChart"></canvas>
                 </div>
               </div>
 
-              <div class="panel-card panel-pastel-peach chart-card-glass">
-                <div class="section-row" style="margin-bottom:4px">
-                  <span class="section-title" style="font-size:14.5px">Safety Score</span>
-                  <span class="section-hint" id="scoreChartMeta">0–100 index</span>
+              <div class="logs-chart-card logs-tint-peach">
+                <div class="logs-chart-head">
+                  <span class="logs-chart-title">Safety Score</span>
+                  <span class="logs-chart-hint" id="scoreChartMeta">0–100 index</span>
                 </div>
-                <div class="chart-wrap report-chart-wrap">
+                <div class="logs-chart-canvas-wrap">
                   <canvas id="historyScoreChart"></canvas>
                 </div>
               </div>
             </div>
 
-            <div class="panel-card">
-              <div class="section-row" style="margin-bottom:8px">
-                <div>
-                  <h3 class="section-title" style="font-size:15px">Multi-Sensor Events &amp; Log</h3>
-                  <span class="section-hint" id="historyFilterHint">Showing alerts, spikes &amp; active events only</span>
+            <!-- Events Log (Native Cards on Mobile, Clean Table on Desktop) -->
+            <div class="logs-events-card">
+              <div class="logs-events-head">
+                <div style="min-width:0">
+                  <h3 class="logs-chart-title" style="font-size:15px">Events Log</h3>
+                  <span class="logs-chart-hint" id="historyFilterHint">Alerts &amp; active events only</span>
                 </div>
-                <div class="seg-group" role="group" aria-label="Log filter">
-                  <button class="profile-pill active" id="filterAlertsBtn" type="button">Alerts Only</button>
-                  <button class="profile-pill" id="filterAllBtn" type="button">All Samples</button>
+                <div class="seg-group logs-filter-seg" role="group" aria-label="Log filter">
+                  <button class="profile-pill active" id="filterAlertsBtn" type="button">Alerts</button>
+                  <button class="profile-pill" id="filterAllBtn" type="button">All</button>
                 </div>
               </div>
-              <div class="table-scroll">
+
+              <!-- Mobile Card List (shown on <= 760px) -->
+              <div class="logs-mobile-cards" id="historyMobileCards"></div>
+
+              <!-- Desktop Table (shown on > 760px) -->
+              <div class="table-scroll logs-desktop-table">
                 <table class="hw-table history-table">
                   <thead>
                     <tr>
                       <th>Time</th>
-                      <th>Gas (ADC / PPM)</th>
+                      <th>Gas (ADC)</th>
                       <th>Climate</th>
                       <th>Light</th>
                       <th>Fan / Win</th>
@@ -1603,7 +1597,7 @@
 
   <script src="js/metrics.js?v=34"></script>
   <script src="js/auth.js?v=34"></script>
-  <script src="app.js?v=41"></script>
+  <script src="app.js?v=42"></script>
   <script src="js/miniapps.js?v=2"></script>
 </body>
 </html>
