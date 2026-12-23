@@ -1397,10 +1397,16 @@ def _parse_single_clause(clause: str, tel: dict = None, history=None):
 
     # --- Contextual Pronoun Follow-Up Resolution (e.g. "اقفله", "اطفيه", "شغلها", "turn it off") ---
     if not matched_device and not actions:
-        pronoun_off = ["turn it off", "shut it off", "switch it off", "stop it", "close it", "mute it", "اقفله", "اقفلها", "اطفيه", "اطفيها", "طفيه", "طفيها", "وقفه", "وقفها", "افصله", "افصلها", "سكته", "سكتها", "اكتمه", "اكتمها", "سكره"]
-        pronoun_on = ["turn it on", "switch it on", "start it", "open it", "شغله", "شغلها", "افتحه", "افتحها", "دوره", "دورها"]
+        pronoun_off = [
+            "turn it off", "shut it off", "switch it off", "stop it", "close it", "mute it", "off", "stop",
+            "اقفله", "اقفلها", "اقفلو", "اقفلوا", "قفله", "قفلها", "اقفل", "قفل",
+            "اطفيه", "اطفيها", "اطفوه", "اطفي", "طفيه", "طفيها", "طفوه", "طفي",
+            "وقفه", "وقفها", "وقفو", "وقفوه", "وقف", "افصله", "افصلها", "افصل",
+            "سكته", "سكتها", "اكتمه", "اكتمها", "سكره", "كفايه", "بطل"
+        ]
+        pronoun_on = ["turn it on", "switch it on", "start it", "open it", "شغله", "شغلها", "شغلو", "افتحه", "افتحها", "دوره", "دورها"]
         pronoun_auto = ["set it to auto", "make it auto", "خليه اوتو", "خليها اوتو", "خليه تلقايي", "خليها تلقايي"]
-        is_fem = _has_word(msg, ["اقفلها", "اطفيها", "طفيها", "وقفها", "افصلها", "شغلها", "دورها", "خليها اوتو", "خليها تلقايي"])
+        is_fem = _has_word(msg, ["اقفلها", "قفلها", "اطفيها", "طفيها", "وقفها", "افصلها", "شغلها", "دورها", "خليها اوتو", "خليها تلقايي"])
 
         if _has_word(msg, pronoun_off):
             dev = _detect_recent_device(history, tel)
@@ -2417,13 +2423,18 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                 return
 
             def _dispatch_bridge(act_list) -> bool:
-                if not ESP_BRIDGE or not esp_connected:
+                if not esp_connected:
                     return False
                 dispatched_any = False
                 for act in act_list:
                     if not _is_hardware_action(act):
                         continue
-                    if ESP_BRIDGE.send_command(act):
+                    if ESP_BRIDGE and ESP_BRIDGE.send_command(act):
+                        dispatched_any = True
+                    else:
+                        # Queue for Wi-Fi ESP32 polling (/api/esp/telemetry) or remote sync
+                        with SYNC_LOCK:
+                            PENDING_COMMANDS.append(act)
                         dispatched_any = True
                 return dispatched_any
 
@@ -2612,6 +2623,12 @@ class HomeSaverHandler(http.server.SimpleHTTPRequestHandler):
                     continue
                 elif a in ("BUZZER:MUTE", "BUZZER:OFF") and ("BUZZER:OFF" in approved_actions or "BUZZER:MUTE" in approved_actions):
                     continue
+                elif a in ("BUZZER:OFF", "BUZZER:MUTE") and a not in approved_actions:
+                    vetted_buzz = vet_command(a, tel, confirmed=False)
+                    if vetted_buzz:
+                        approved_actions.append(vetted_buzz)
+                    elif "BUZZER:MUTE" not in approved_actions:
+                        approved_actions.append("BUZZER:MUTE")
                 elif a not in approved_actions and a not in proposed:
                     # Only propose recognized allowlisted/guarded commands
                     if vet_command(a, {}, confirmed=True):

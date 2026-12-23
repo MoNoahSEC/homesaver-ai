@@ -560,9 +560,11 @@ void processCommand(const char* rawCmd) {
     muteUntil = 0;
     buzzerForceOn = true;
   } else if (strcmp(start, "BUZZER:OFF") == 0) {
-    if (inAlarm && !confirmed) { Serial.println("[INTERLOCK] Refused BUZZER:OFF during alarm"); return; }
+    // Always clear manual buzzerForceOn & test beep; only interlock real gas/heat alarm
     buzzerForceOn = false;
     if (activeTest == TEST_SINGLE_BUZZER) activeTest = TEST_NONE;
+    if (inAlarm && !confirmed) { Serial.println("[INTERLOCK] Refused BUZZER:OFF during alarm"); return; }
+    if (faultActive) muteUntil = millis() + 30000UL;
     setBuzzerTone(false);
     buzzerState = false;
   } else if (strcmp(start, "EMERGENCY:OFF") == 0) {
@@ -980,7 +982,7 @@ void loop() {
       baselineAdc, baselineAdc, thresholdOn, thresholdOn, thresholdOff,
       alarmActive ? 1 : 0, preAlarm ? 1 : 0, emergencyMode ? 1 : 0, faultActive ? 1 : 0,
       fanState ? 1 : 0, fanMode, relayActiveLow ? "true" : "false",
-      windowOpen ? 1 : 0, windowMode, buzzerState ? 1 : 0, isMuted ? 1 : 0,
+      windowOpen ? 1 : 0, windowMode, (buzzerForceOn || buzzerState) ? 1 : 0, isMuted ? 1 : 0,
       dhtOk ? tempC : 0.0f, dhtOk ? humidity : 0.0f, dhtOk ? "true" : "false",
       lightPct, lightState, lightRaw,
       heatAlert ? "true" : "false", warmingUp ? "true" : "false", warmingUp ? 1 : 0,
