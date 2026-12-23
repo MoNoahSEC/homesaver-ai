@@ -2158,8 +2158,8 @@ function drawHeroWave() {
   );
   ctx.strokeStyle = state.alarm && isLiveSource()
     ? (isDarkBanner ? "#ff6b62" : "#d64c44")
-    : (isDarkBanner ? "rgba(232, 240, 255, 0.88)" : "#2e2930");
-  ctx.lineWidth = isDarkBanner ? 1.85 : 1.65;
+    : (isDarkBanner ? "rgba(232, 240, 255, 0.85)" : "#2e2930");
+  ctx.lineWidth = isDarkBanner ? 1.6 : 1.65;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.stroke();
@@ -5273,6 +5273,7 @@ function applyHeroWeather(wx, greet) {
     ALL_WEATHER_THEMES.forEach((t) => banner.classList.remove(`weather-${t}`));
     banner.classList.add(`weather-${theme}`);
     banner.dataset.weatherTheme = theme;
+    requestAnimationFrame(() => drawHeroWave());
   }
   if (card) {
     const cardTheme = ["rainy", "night-rainy", "stormy"].includes(theme)
